@@ -288,17 +288,27 @@ mod tests {
     #[test]
     fn no_bwrap_reads_its_variable_as_a_boolean() {
         // kermit's own argument, so the test fails if its `value_parser`
-        // changes. Its environment variable is renamed to one only this test
-        // sets (the parser is kept), so no other test sees the values.
-        const VARIABLE: &str = "KERMIT_WATDIV_TEST_NO_BWRAP";
-        let parse = |value: &str| {
-            std::env::set_var(VARIABLE, value);
-            let command = WatdivTools::augment_args(clap::Command::new("t"))
-                .mut_arg("no_bwrap", |arg| arg.env(VARIABLE));
-            let matches = command
-                .try_get_matches_from(["t"])
+        // changes.
+        let command = WatdivTools::augment_args(clap::Command::new("t"));
+        let argument = command
+            .get_arguments()
+            .find(|a| a.get_id() == "no_bwrap")
+            .expect("WatdivTools has a no_bwrap argument");
+        // `ValueParser::parse_ref` is crate-private, so kermit's own parser
+        // is handed to a probe argument that takes its value on the command
+        // line.
+        let probe = clap::Command::new("t").arg(
+            clap::Arg::new("value")
+                .long("value")
+                .num_args(1)
+                .value_parser(argument.get_value_parser().clone()),
+        );
+        let parse = |value: &str| -> bool {
+            let matches = probe
+                .clone()
+                .try_get_matches_from(["t", "--value", value])
                 .unwrap_or_else(|e| panic!("{value:?} must parse: {e}"));
-            WatdivTools::from_arg_matches(&matches).unwrap().no_bwrap
+            *matches.get_one::<bool>("value").expect("a bool")
         };
         for off in ["0", "false", "no", "off", ""] {
             assert!(!parse(off), "{off:?}");
@@ -306,7 +316,6 @@ mod tests {
         for on in ["1", "true", "yes"] {
             assert!(parse(on), "{on:?}");
         }
-        std::env::remove_var(VARIABLE);
     }
 
     #[test]
