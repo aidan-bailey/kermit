@@ -1,18 +1,15 @@
 //! End-to-end H2O check (#95): the reference plan goes through
-//! `kermit_generate::run` in both row orders, then every query runs on the
-//! three of the four (structure, algorithm) cells (the keyed `HashIndex` cell
-//! is not run here) under every optimiser through the real `kermit::db`
-//! entry points, and must return the count the generator
-//! recorded as `expected`.
+//! `kermit_generate::run` in both row orders into a cache directory, then the
+//! shared hook (`common/generated.rs`) runs `bench probe -i all -a all` over it
+//! under every optimiser, and every query on every cell must return the count
+//! the generator recorded as `expected`.
 //!
 //! It lives in the `kermit` crate for the reason `snap_generate.rs` does: only
-//! this crate has both the generator and the join engine, and it needs nothing
-//! of the binary. The 1e7 floor stops any small `bench gen h2o`, so the data
-//! comes from `kermit_generate::run` directly, and the `ExecutionFamily::load`
-//! path that `bench run` takes is covered by the manual `--verify` acceptance
-//! at 1e7. The cells are `TreeTrie` and `ColumnTrie` under `LeapfrogTriejoin`,
-//! and `HashTrie` under `HashTriejoin`; the shared `JoinEntry` driver in
-//! `common/utils.rs` hosts every family.
+//! this crate has both the generator and the binary the hook runs. The 1e7
+//! floor stops any small `bench gen h2o`, so the data comes from
+//! `kermit_generate::run` directly; the hook's `bench probe` then takes
+//! `bench run`'s loading path over it at 2,000 rows, and the manual `--verify`
+//! acceptance at 1e7 covers the full scale.
 //!
 //! # The reference plan
 //!
@@ -28,15 +25,11 @@
 mod common;
 
 use {
-    clap::ValueEnum,
-    common::utils::{catalog_of, join_under_planner, load_parquet_inputs, JoinEntry},
-    kermit_algos::{HashTriejoin, JoinQuery, LeapfrogTriejoin, Optimiser, Planner},
+    common::generated::{assert_every_cell_answers_expected, bench_dir},
     kermit_bench::{
         discovery::load_benchmark, BenchmarkDefinition, GeneratorSpec, H2oOrder, H2oSpec,
     },
-    kermit_ds::{Cardinality, ColumnTrie, GallopingSeek, HashTrie, Relation, TreeTrie},
     kermit_generate::h2o::{H2oGenerator, KeyPlan},
-    kermit_iters::SipHashStrategy,
     kermit_rdf::generator::Target,
     std::{
         fs,
@@ -58,24 +51,19 @@ const REFERENCE_COUNTS: [(&str, u64); 3] = [("q1", 1812), ("q2", 1814), ("q5", 1
 /// The relations of the emitted `benchmark.yml`, in write order.
 const RELATIONS: [&str; 6] = ["x_id3", "big", "x_id1", "small", "x_id2", "medium"];
 
-// The three cells' relation types. `TreeTrie` and `ColumnTrie` default to
-// `GallopingSeek`; the alias names it so no inference fallback is needed.
-type Tree = TreeTrie<GallopingSeek>;
-type Column = ColumnTrie<GallopingSeek>;
-type Hash = HashTrie<SipHashStrategy>;
-
-/// A generation of the reference plan into `<root>/h2o-test`.
+/// A generation of the reference plan into `<root>/kermit/benchmarks/h2o-test`,
+/// where a `bench` command run with `XDG_CACHE_HOME=<root>` finds it.
 struct Generation {
-    /// Keeps the temp dir alive.
-    _root: tempfile::TempDir,
-    /// The output directory (a cache subdirectory in all but location).
+    /// The cache home: a temp dir standing in for `XDG_CACHE_HOME`.
+    root: tempfile::TempDir,
+    /// The benchmark's directory in it.
     dir: PathBuf,
 }
 
 /// Runs the generator on the reference plan in `order`.
 fn generate_reference(order: H2oOrder) -> Generation {
     let root = tempfile::tempdir().expect("create temp dir");
-    let dir = root.path().join(BENCH_NAME);
+    let dir = bench_dir(root.path(), BENCH_NAME);
     let plan = KeyPlan::new(2000, 20, 200).expect("the reference plan is valid");
     {
         let generator = H2oGenerator::new(
@@ -92,7 +80,7 @@ fn generate_reference(order: H2oOrder) -> Generation {
         kermit_generate::run(&generator).expect("the reference plan must generate");
     }
     Generation {
-        _root: root,
+        root,
         dir,
     }
 }
@@ -116,42 +104,6 @@ fn emitted_counts(bench: &BenchmarkDefinition) -> Vec<(String, u64)> {
             (q.name.clone(), expected)
         })
         .collect()
-}
-
-/// Loads the generated relations flat into a catalog gathered at what
-/// `planner` reads, joins every query as `R` through `JA` (each builds the
-/// indexes its plan reads), and returns one line per query whose result
-/// count differs from its `expected`. A join that errors panics, naming the
-/// cell.
-fn cell_mismatches<R, JA>(
-    bench: &BenchmarkDefinition, dir: &Path, planner: &Planner, label: &str,
-) -> Vec<String>
-where
-    R: Relation + Cardinality,
-    JA: JoinEntry<R>,
-{
-    let inputs = load_parquet_inputs(dir, bench.relations.iter().map(|r| r.name.as_str()));
-    let catalog = catalog_of(&inputs, planner.required_statistics());
-
-    let mut mismatches = Vec::new();
-    for q in &bench.queries {
-        let want = q.expected.expect("every H2O query carries expected");
-        let parsed: JoinQuery = q.query.parse().expect("datalog parse failure");
-        let (rows, _) =
-            join_under_planner::<R, JA>(&catalog, parsed, planner).unwrap_or_else(|e| {
-                panic!("[{label}] {} / {}: {e}", std::any::type_name::<R>(), q.name)
-            });
-        let got = rows.len() as u64;
-        if got != want {
-            mismatches.push(format!(
-                "  [{label}] {} / {}: got {got}, expected {want}\n    query: {}",
-                std::any::type_name::<R>(),
-                q.name,
-                q.query
-            ));
-        }
-    }
-    mismatches
 }
 
 /// The committed YAMLs declare what their names say, at the floor, and
@@ -205,14 +157,13 @@ fn the_emitted_counts_are_the_reference_models() {
 /// Every query returns its `expected` count on every cell, under every
 /// optimiser, in both row orders.
 ///
-/// The plan an optimiser picks changes the join's descent order and so the
-/// columns each index lists first, never the answer; iterating the CLI enum
-/// covers optimisers added later with no edit here.
+/// The hook (`common/generated.rs`) runs `bench probe -i all -a all` over the
+/// generated cache once per optimiser, so a cell or an optimiser added later
+/// reaches this test with no edit here. The plan an optimiser picks changes
+/// the join's descent order and so the columns each index lists first, never
+/// the answer.
 #[test]
 fn every_cell_and_optimiser_returns_the_expected_counts() {
-    let optimisers = Optimiser::value_variants();
-    let mut mismatches: Vec<String> = Vec::new();
-    let mut joins = 0;
     for order in H2oOrder::ALL {
         let generation = generate_reference(order);
         let bench = emitted_benchmark(&generation.dir);
@@ -225,31 +176,8 @@ fn every_cell_and_optimiser_returns_the_expected_counts() {
             "a zero expected count would make the comparison vacuous: {:?}",
             emitted_counts(&bench)
         );
-
-        for &optimiser in optimisers {
-            let planner = Planner::new(optimiser.instantiate());
-            let label = format!("{} / {}", order.name(), optimiser.axis_value());
-            let dir = &generation.dir;
-            mismatches.extend(cell_mismatches::<Tree, LeapfrogTriejoin>(
-                &bench, dir, &planner, &label,
-            ));
-            mismatches.extend(cell_mismatches::<Column, LeapfrogTriejoin>(
-                &bench, dir, &planner, &label,
-            ));
-            mismatches.extend(cell_mismatches::<Hash, HashTriejoin>(
-                &bench, dir, &planner, &label,
-            ));
-            joins += 3 * bench.queries.len();
-        }
+        // The harness shows this line only for a failure, naming the order.
+        eprintln!("h2o {} rows:", order.name());
+        assert_every_cell_answers_expected(generation.root.path(), BENCH_NAME);
     }
-    assert!(
-        mismatches.is_empty(),
-        "H2O cardinality mismatches ({} of {joins} joins; {} orders x {} optimisers x 3 cells x \
-         {} queries):\n{}",
-        mismatches.len(),
-        H2oOrder::ALL.len(),
-        optimisers.len(),
-        REFERENCE_COUNTS.len(),
-        mismatches.join("\n"),
-    );
 }
