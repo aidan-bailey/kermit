@@ -26,7 +26,7 @@ kermit bench gen snap (--graph com-amazon|com-dblp|com-youtube | --url URL --sha
 
 Downloads the graph (checking its SHA-256 first), writes
 `~/.cache/kermit/benchmarks/snap-<name>-<tag>/`, and prints
-`snap benchmark written to <dir>`. Run it with the unmodified `kermit bench run`:
+`[gen snap] wrote <dir> (relations=…, queries=…)`. Run it with the unmodified `kermit bench run`:
 
 ```bash
 kermit bench gen snap --graph com-amazon --tag dev
@@ -290,8 +290,11 @@ instead of silently changing the data.
 | `kermit-generate/src/snap.rs` (`reference_counts_match_the_verified_values`) | Downloads amazon and dblp (8.6 MB) through `download_verified` and checks the eight values above through the parser and the oracle | network; skips with a note on stderr when the connection, DNS or a timeout fails (a `Download` error with no HTTP status); a 4xx/5xx status or a digest mismatch fails |
 | `kermit/tests/snap_generate.rs` | The fixture, generated through `kermit_generate::run`, joins to its `expected` count for all four queries on the three cells × every optimiser; two generations give byte-identical `edge.parquet`; `meta.json` round-trips | always |
 | `kermit/tests/cli_snap_gen.rs` | `bench gen snap --url` against a loopback server, then `bench run … -i all -a all -m iteration --verify`; a wrong `--sha256` exits non-zero and leaves no cache: the directory stays, but without `meta.json` it is not discovered, and `raw/` holds no `.gz` or `.part`; a workspace `kind: snap` YAML materialises, is a hit the second time, raises `SpecDrift` after an edit and regenerates under `--force` | Linux; loopback only, no internet |
-| `kermit/src/bench/gen.rs` (`snap_clap_names_match_the_spec_names`, `snap_flags_conflict_and_require_as_documented`, `snap_bench_name_follows_the_graph_or_the_url_stem`) | The CLI's value names equal the spec's serde names; `--graph` and `--url`/`--sha256` conflict and require as documented; the benchmark name follows the graph or the URL's stem | always |
-| `kermit/src/materialize.rs` (`run_snap_without_a_source_is_an_error`, `generator_failure_keeps_the_context_chain`) | A `snap` spec with neither source fails cleanly; a generator's `anyhow` context chain reaches the error message | always |
+| `kermit-bench/src/definition.rs` (`clap_tests::value_enum_names_are_the_spec_names`) | The CLI's value names equal the spec's serde names | always; runs under `--features clap`, which `cargo test -p kermit` also turns on |
+| `kermit/src/bench/gen.rs` (`snap_flags_conflict_and_require_as_documented`) | `--graph` and `--url`/`--sha256` conflict and require as documented | always |
+| `kermit/src/kinds/snap.rs` (`bench_name_follows_the_graph_or_the_url_stem`) | The benchmark name follows the graph or the URL's stem | always |
+| `kermit/src/kinds/snap.rs` (`preflight_without_a_source_is_an_error`) | A `snap` spec with neither source fails cleanly in `preflight` | always |
+| `kermit/src/materialize.rs` (`generator_failure_keeps_the_context_chain`) | A generator's `anyhow` context chain reaches the error message | always |
 
 The fixture is `kermit/tests/fixtures/snap/mini.ungraph.txt`: a header comment, a
 4-clique, a 4-cycle, a hub of degree 5 or more, one self-loop and one reversed
