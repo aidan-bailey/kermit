@@ -76,103 +76,257 @@ pub enum GeneratorSpec {
     Job(JobSpec),
 }
 
-/// The fields of `kind: watdiv`: the WatDiv pipeline
+/// The `kind: watdiv` spec: drives the WatDiv pipeline
 /// (`kermit_rdf::pipeline::run_pipeline`).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[cfg_attr(feature = "clap", derive(clap::Args))]
 pub struct WatdivSpec {
     /// Scale factor passed to `watdiv -d` (>= 1).
+    #[cfg_attr(
+        feature = "clap",
+        arg(
+            long,
+            value_name = "N",
+            value_parser = clap::value_parser!(u32).range(1..),
+            help = "Scale factor passed to watdiv -d (>= 1)"
+        )
+    )]
     pub scale: u32,
     /// Stress-template parameters. Defaults to the same values as the
     /// `bench gen watdiv` CLI defaults.
     #[serde(default)]
+    #[cfg_attr(feature = "clap", command(flatten))]
     pub stress: WatdivStressSpec,
 }
 
-/// The fields of `kind: watdiv-basic`: the WatDiv Basic Testing workload, the
-/// 20 canonical L/S/F/C query templates
+/// The `kind: watdiv-basic` spec: drives the WatDiv Basic Testing workload,
+/// the 20 canonical L/S/F/C query templates
 /// (`kermit_rdf::pipeline::run_basic_pipeline`). It carries no stress
 /// parameters: the templates are fixed.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[cfg_attr(feature = "clap", derive(clap::Args))]
 pub struct WatdivBasicSpec {
     /// Scale factor passed to `watdiv -d` (>= 1).
+    #[cfg_attr(
+        feature = "clap",
+        arg(
+            long,
+            value_name = "N",
+            value_parser = clap::value_parser!(u32).range(1..),
+            help = "Scale factor passed to watdiv -d (>= 1)"
+        )
+    )]
     pub scale: u32,
 }
 
-/// The fields of `kind: lubm`: the LUBM pipeline
+/// The `kind: lubm` spec: drives the LUBM pipeline
 /// (`kermit_rdf::lubm::pipeline::run_lubm_pipeline`).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[cfg_attr(feature = "clap", derive(clap::Args))]
 pub struct LubmSpec {
     /// Universities to generate (`-u`); must be >= 1.
+    #[cfg_attr(
+        feature = "clap",
+        arg(
+            long,
+            value_name = "N",
+            value_parser = clap::value_parser!(u32).range(1..),
+            help = "Number of universities to generate (`-u`); must be >= 1"
+        )
+    )]
     pub scale: u32,
     /// RNG seed (`-s`). Default `0`.
     #[serde(default = "default_lubm_seed")]
+    #[cfg_attr(
+        feature = "clap",
+        arg(
+            long,
+            value_name = "N",
+            default_value_t = default_lubm_seed(),
+            help = "RNG seed (`-s`). Default 0 matches LUBM-UBA's documented default"
+        )
+    )]
     pub seed: u32,
     /// Worker thread count (`-t`). Default `1` for reproducibility.
     #[serde(default = "default_lubm_threads")]
+    #[cfg_attr(
+        feature = "clap",
+        arg(
+            long,
+            value_name = "N",
+            default_value_t = default_lubm_threads(),
+            help = "Worker thread count (`-t`). Default 1 for reproducibility"
+        )
+    )]
     pub threads: u32,
     /// Starting university index (`-i`). Default `0`.
     #[serde(default)]
+    #[cfg_attr(
+        feature = "clap",
+        arg(
+            long,
+            value_name = "N",
+            default_value_t = 0,
+            help = "Starting university index (`-i`)"
+        )
+    )]
     pub start_index: u32,
-    /// Ontology IRI (`--ontology`). Default
-    /// [`DEFAULT_LUBM_ONTOLOGY`].
+    /// Ontology IRI (`--ontology`). Default [`DEFAULT_LUBM_ONTOLOGY`].
     #[serde(default = "default_lubm_ontology")]
+    #[cfg_attr(
+        feature = "clap",
+        arg(
+            long,
+            value_name = "URL",
+            default_value = DEFAULT_LUBM_ONTOLOGY,
+            help = "Ontology IRI used as the base URL for generated entity IRIs; the canonical \
+                    Univ-Bench TBox URL by default"
+        )
+    )]
     pub ontology: String,
-    /// Optional subset of the 14 LUBM queries to run, by stem
-    /// (`q1` … `q14`). `None` or omitted = all 14.
+    /// Optional subset of the 14 LUBM queries to run, by stem (`q1` … `q14`).
+    /// `None` or omitted = all 14.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "clap",
+        arg(
+            long,
+            value_name = "Q",
+            value_delimiter = ',',
+            help = "Queries to run, comma-separated stems q1 … q14 (default: all 14)"
+        )
+    )]
     pub queries: Option<Vec<String>>,
 }
 
-/// The fields of `kind: snap`: the SNAP generator
+/// The `kind: snap` spec: drives the SNAP generator
 /// (`kermit_generate::snap::SnapGenerator`), one symmetric `edge` relation
 /// from a SNAP community edge list and the four SNAP queries with their exact
-/// counts. Names the graph with `graph`, or a `url` and the `sha256` of the
-/// `.gz` it serves; exactly one of the two ([`SnapSpec::validate`] enforces
-/// it).
+/// counts. It names the graph with `graph`, or a `url` and the `sha256` of the
+/// `.gz` it serves; exactly one of the two (`BenchmarkDefinition::validate`
+/// enforces it).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[cfg_attr(feature = "clap", derive(clap::Args))]
 pub struct SnapSpec {
     /// A named graph with a pinned download.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "clap",
+        arg(
+            long,
+            value_enum,
+            required_unless_present = "url",
+            conflicts_with_all = ["url", "sha256"],
+            help = "A named graph with a pinned download"
+        )
+    )]
     pub graph: Option<SnapGraph>,
-    /// A SNAP edge-list `.gz` to download instead of a named graph.
-    /// Needs `sha256`.
+    /// A SNAP edge-list `.gz` to download instead of a named graph. Needs
+    /// `sha256`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "clap",
+        arg(
+            long,
+            value_name = "URL",
+            requires = "sha256",
+            help = "A SNAP edge-list `.gz` URL; requires --sha256"
+        )
+    )]
     pub url: Option<String>,
-    /// SHA-256 of the `.gz` at `url`, 64 lowercase hex characters. The
-    /// spec hash covers this text, not the file, so a `url` must pin
-    /// its content here. Forbidden with `graph`, which carries its own.
+    /// SHA-256 of the `.gz` at `url`, 64 lowercase hex characters. Forbidden
+    /// with `graph`, which carries its own. The spec hash covers this text,
+    /// not the file, so a `url` must pin its content here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "clap",
+        arg(
+            long,
+            value_name = "HEX",
+            requires = "url",
+            help = "SHA-256 of the `.gz` at --url (64 lowercase hex)"
+        )
+    )]
     pub sha256: Option<String>,
-    /// Optional subset of the four queries, in the order to emit them.
-    /// `None` or omitted = all four, in [`SnapQuery::ALL`] order.
+    /// Optional subset of the four queries, in the order to emit them. `None`
+    /// or omitted = all four, in [`SnapQuery::ALL`] order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "clap",
+        arg(
+            long,
+            value_enum,
+            value_delimiter = ',',
+            help = "Queries to emit, comma-separated (default: all four)"
+        )
+    )]
     pub queries: Option<Vec<SnapQuery>>,
 }
 
-/// The fields of `kind: h2o`: the H2O generator
+/// The `kind: h2o` spec: drives the H2O generator
 /// (`kermit_generate::h2o::H2oGenerator`), six relations from db-benchmark's
-/// join data generator (J1) at `scale` rows, and the queries q1, q2 and q5
-/// with their exact counts. All three fields are always serialized, so all
-/// three feed `spec_hash`.
+/// join data generator (J1) at `scale` rows and the queries q1, q2 and q5 with
+/// their exact counts. All three fields are always serialized, so all three
+/// feed `spec_hash`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[cfg_attr(feature = "clap", derive(clap::Args))]
 pub struct H2oSpec {
     /// N, the rows of `x`. At least [`H2O_MIN_SCALE`].
+    #[cfg_attr(
+        feature = "clap",
+        arg(
+            long,
+            value_name = "N",
+            value_parser = clap::value_parser!(u32).range(i64::from(H2O_MIN_SCALE)..),
+            help = "N, the rows of the fact table `x` (at least 10000000, upstream's floor)"
+        )
+    )]
     pub scale: u32,
     /// Default [`DEFAULT_H2O_SEED`] (upstream's `set.seed(108)`).
     #[serde(default = "default_h2o_seed")]
+    #[cfg_attr(
+        feature = "clap",
+        arg(
+            long,
+            value_name = "SEED",
+            default_value_t = DEFAULT_H2O_SEED,
+            help = "Random seed (default: upstream's 108)"
+        )
+    )]
     pub seed: u32,
     /// Default [`H2oOrder::Shuffled`].
     #[serde(default)]
+    #[cfg_attr(
+        feature = "clap",
+        arg(
+            long,
+            value_enum,
+            default_value_t = H2oOrder::Shuffled,
+            help = "Row order of every relation"
+        )
+    )]
     pub order: H2oOrder,
 }
 
-/// The fields of `kind: job`: the Join Order Benchmark generator
+/// The `kind: job` spec: drives the Join Order Benchmark generator
 /// (`kermit_generate::job::JobGenerator`), every variant of one JOB template
-/// over IMDb, with each alias's filters applied during generation. It has no
+/// over IMDb with each alias's filters applied during generation. It has no
 /// `scale`: the template picks the queries and so the data.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[cfg_attr(feature = "clap", derive(clap::Args))]
 pub struct JobSpec {
     /// The JOB template, `1` to `33`.
+    #[cfg_attr(
+        feature = "clap",
+        arg(
+            long,
+            value_name = "N",
+            value_parser = clap::value_parser!(u8)
+                .range(i64::from(*JOB_TEMPLATES.start())..=i64::from(*JOB_TEMPLATES.end())),
+            help = "The JOB template to generate, 1-33: every variant of it (`6` is `6a`-`6f`) \
+                    becomes one query of the benchmark"
+        )
+    )]
     pub template: u8,
 }
 
@@ -380,6 +534,7 @@ impl From<JobSpec> for GeneratorSpec {
 /// The YAML and command-line spelling is kebab case (`graph: com-amazon`);
 /// [`SnapGraph::name`] returns it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
+#[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
 #[serde(rename_all = "kebab-case")]
 pub enum SnapGraph {
     /// `com-amazon`: the Amazon product co-purchasing network.
@@ -429,6 +584,7 @@ impl SnapGraph {
 /// clique4]`); [`SnapQuery::name`] returns it, and it is also the query's name
 /// in the generated `benchmark.yml`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
+#[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
 #[serde(rename_all = "kebab-case")]
 pub enum SnapQuery {
     /// Six times the triangle count.
@@ -471,6 +627,7 @@ pub const DEFAULT_H2O_SEED: u32 = 108;
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize,
 )]
+#[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
 #[serde(rename_all = "kebab-case")]
 pub enum H2oOrder {
     /// The order the generator draws rows in, as upstream writes them.
@@ -498,18 +655,50 @@ impl H2oOrder {
 /// WatDiv stress-template parameters. Field defaults match the `bench gen
 /// watdiv` CLI defaults.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[cfg_attr(feature = "clap", derive(clap::Args))]
 pub struct WatdivStressSpec {
     /// `<max-query-size>` in stress templates. Default `5`.
     #[serde(default = "default_watdiv_max_query_size")]
+    #[cfg_attr(
+        feature = "clap",
+        arg(
+            long,
+            value_name = "N",
+            default_value_t = default_watdiv_max_query_size(),
+            help = "max-query-size for stress templates (default 5)"
+        )
+    )]
     pub max_query_size: u32,
     /// `<query-count>` per template. Default `20`.
     #[serde(default = "default_watdiv_query_count")]
+    #[cfg_attr(
+        feature = "clap",
+        arg(
+            long,
+            value_name = "N",
+            default_value_t = default_watdiv_query_count(),
+            help = "concrete queries per template (default 20)"
+        )
+    )]
     pub query_count: u32,
     /// `<constants-per-query>`. Default `2`.
     #[serde(default = "default_watdiv_constants_per_query")]
+    #[cfg_attr(
+        feature = "clap",
+        arg(
+            long,
+            value_name = "N",
+            default_value_t = default_watdiv_constants_per_query(),
+            help = "constants per query (default 2)"
+        )
+    )]
     pub constants_per_query: u32,
     /// `<allow-join-vertex>`. Default `false`.
     #[serde(default)]
+    #[cfg_attr(
+        feature = "clap",
+        arg(long, help = "allow join-vertex (default false)")
+    )]
     pub allow_join_vertex: bool,
 }
 
@@ -2313,5 +2502,226 @@ generator:
             hex_digest(&h.finalize()),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+}
+
+/// The spec structs' clap derives (feature `clap`): the flags of `bench gen
+/// <kind>` are the fields of the spec, and every flag's default is its serde
+/// default.
+#[cfg(all(test, feature = "clap"))]
+mod clap_tests {
+    use {
+        super::*,
+        clap::{Args, Command, FromArgMatches, ValueEnum},
+    };
+
+    /// Parses `args` as the flags of one spec struct alone.
+    fn parse<A: Args + FromArgMatches>(args: &[&str]) -> Result<A, clap::Error> {
+        let matches = A::augment_args(Command::new("spec").no_binary_name(true))
+            .try_get_matches_from(args)?;
+        A::from_arg_matches(&matches)
+    }
+
+    /// The message clap refuses `args` with.
+    fn refusal<A: Args + FromArgMatches + std::fmt::Debug>(args: &[&str]) -> String {
+        parse::<A>(args)
+            .expect_err(&format!("{args:?} should be refused"))
+            .to_string()
+    }
+
+    fn yaml<T: serde::de::DeserializeOwned>(text: &str) -> T {
+        serde_yaml::from_str(text).unwrap_or_else(|e| panic!("{text:?}: {e}"))
+    }
+
+    #[test]
+    fn h2o_flags_default_to_the_serde_defaults() {
+        let flags: H2oSpec = parse(&["--scale", "10000000"]).unwrap();
+        assert_eq!(flags, yaml::<H2oSpec>("scale: 10000000"));
+        assert_eq!(flags, H2oSpec {
+            scale: 10_000_000,
+            seed: 108,
+            order: H2oOrder::Shuffled,
+        });
+
+        let flags: H2oSpec =
+            parse(&["--scale", "12000000", "--seed", "7", "--order", "sorted"]).unwrap();
+        assert_eq!(
+            flags,
+            yaml::<H2oSpec>("scale: 12000000\nseed: 7\norder: sorted")
+        );
+        assert_eq!(flags.order, H2oOrder::Sorted);
+    }
+
+    #[test]
+    fn h2o_scale_below_the_floor_is_a_usage_error() {
+        let message = refusal::<H2oSpec>(&["--scale", "9999999"]);
+        assert!(
+            message.contains("--scale") && message.contains("10000000"),
+            "{message}"
+        );
+        assert!(parse::<H2oSpec>(&["--scale", "10000000"]).is_ok());
+        assert!(parse::<H2oSpec>(&[]).is_err(), "--scale has no default");
+        assert!(parse::<H2oSpec>(&["--scale", "10000000", "--order", "random"]).is_err());
+    }
+
+    #[test]
+    fn job_template_outside_the_range_is_a_usage_error() {
+        for template in ["0", "34"] {
+            let message = refusal::<JobSpec>(&["--template", template]);
+            assert!(
+                message.contains("--template") && message.contains("1..=33"),
+                "{message}"
+            );
+        }
+        assert_eq!(parse::<JobSpec>(&["--template", "1"]).unwrap(), JobSpec {
+            template: 1
+        });
+        assert_eq!(
+            parse::<JobSpec>(&["--template", "33"]).unwrap().template,
+            33
+        );
+        assert!(parse::<JobSpec>(&[]).is_err(), "--template has no default");
+    }
+
+    #[test]
+    fn snap_graph_and_url_flags_conflict_and_require_as_documented() {
+        let digest = "ab".repeat(32);
+        let d = digest.as_str();
+        let url = "https://example.invalid/g.ungraph.txt.gz";
+
+        assert!(parse::<SnapSpec>(&["--graph", "com-amazon"]).is_ok());
+        assert!(parse::<SnapSpec>(&["--url", url, "--sha256", d]).is_ok());
+
+        let rejected: &[&[&str]] = &[
+            // neither a graph nor a URL
+            &[],
+            // a URL without its digest, and a digest without its URL
+            &["--url", url],
+            &["--sha256", d],
+            // a graph with a URL, and a graph with a digest
+            &["--graph", "com-amazon", "--url", url, "--sha256", d],
+            &["--graph", "com-amazon", "--sha256", d],
+            // names outside the enums
+            &["--graph", "com-orkut"],
+            &["--graph", "com-amazon", "--queries", "triangle,pentagon"],
+        ];
+        for args in rejected {
+            assert!(
+                parse::<SnapSpec>(args).is_err(),
+                "{args:?} should be rejected"
+            );
+        }
+
+        let flags: SnapSpec =
+            parse(&["--graph", "com-dblp", "--queries", "triangle,clique4"]).unwrap();
+        assert_eq!(
+            flags,
+            yaml::<SnapSpec>("graph: com-dblp\nqueries: [triangle, clique4]")
+        );
+        assert_eq!(
+            flags.queries,
+            Some(vec![SnapQuery::Triangle, SnapQuery::Clique4])
+        );
+        // An omitted flag is an omitted key.
+        assert_eq!(
+            parse::<SnapSpec>(&["--graph", "com-dblp"]).unwrap(),
+            yaml::<SnapSpec>("graph: com-dblp")
+        );
+    }
+
+    #[test]
+    fn watdiv_and_lubm_flags_default_to_the_serde_defaults() {
+        let flags: WatdivSpec = parse(&["--scale", "10"]).unwrap();
+        assert_eq!(flags, yaml::<WatdivSpec>("scale: 10"));
+        assert_eq!(flags.stress, WatdivStressSpec::default());
+        let flags: WatdivSpec = parse(&[
+            "--scale",
+            "10",
+            "--max-query-size",
+            "7",
+            "--query-count",
+            "3",
+            "--constants-per-query",
+            "1",
+            "--allow-join-vertex",
+        ])
+        .unwrap();
+        assert_eq!(
+            flags,
+            yaml::<WatdivSpec>(
+                "scale: 10\nstress:\n  max_query_size: 7\n  query_count: 3\n  \
+                 constants_per_query: 1\n  allow_join_vertex: true\n"
+            )
+        );
+
+        assert_eq!(
+            parse::<WatdivBasicSpec>(&["--scale", "10"]).unwrap(),
+            yaml::<WatdivBasicSpec>("scale: 10")
+        );
+
+        let flags: LubmSpec = parse(&["--scale", "1"]).unwrap();
+        assert_eq!(flags, yaml::<LubmSpec>("scale: 1"));
+        assert_eq!(flags.ontology, DEFAULT_LUBM_ONTOLOGY);
+        assert_eq!(flags.queries, None);
+        let flags: LubmSpec = parse(&[
+            "--scale",
+            "2",
+            "--seed",
+            "5",
+            "--threads",
+            "4",
+            "--start-index",
+            "3",
+            "--ontology",
+            "http://example.invalid/o.owl",
+            "--queries",
+            "q1,q14",
+        ])
+        .unwrap();
+        assert_eq!(
+            flags,
+            yaml::<LubmSpec>(
+                "scale: 2\nseed: 5\nthreads: 4\nstart_index: 3\n\
+                 ontology: http://example.invalid/o.owl\nqueries: [q1, q14]\n"
+            )
+        );
+    }
+
+    #[test]
+    fn scale_zero_is_a_usage_error_for_watdiv_watdiv_basic_and_lubm() {
+        for message in [
+            refusal::<WatdivSpec>(&["--scale", "0"]),
+            refusal::<WatdivBasicSpec>(&["--scale", "0"]),
+            refusal::<LubmSpec>(&["--scale", "0"]),
+        ] {
+            assert!(message.contains("--scale"), "{message}");
+        }
+    }
+
+    #[test]
+    fn value_enum_names_are_the_spec_names() {
+        fn clap_names<V: ValueEnum>() -> Vec<String> {
+            V::value_variants()
+                .iter()
+                .map(|v| {
+                    v.to_possible_value()
+                        .expect("no variant is skipped")
+                        .get_name()
+                        .to_string()
+                })
+                .collect()
+        }
+        let graphs: Vec<String> = SnapGraph::ALL
+            .iter()
+            .map(|g| g.name().to_string())
+            .collect();
+        assert_eq!(clap_names::<SnapGraph>(), graphs);
+        let queries: Vec<String> = SnapQuery::ALL
+            .iter()
+            .map(|q| q.name().to_string())
+            .collect();
+        assert_eq!(clap_names::<SnapQuery>(), queries);
+        let orders: Vec<String> = H2oOrder::ALL.iter().map(|o| o.name().to_string()).collect();
+        assert_eq!(clap_names::<H2oOrder>(), orders);
     }
 }

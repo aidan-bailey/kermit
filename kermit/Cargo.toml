@@ -30,7 +30,7 @@ engine-nemo = ["dep:nemo-physical", "dep:futures", "dep:async-trait"]
 kermit-ds = { version = "0.2.0", path = "../kermit-ds" }
 kermit-iters = { version = "0.0.10", path = "../kermit-iters" }
 kermit-algos = { version = "0.0.12", path = "../kermit-algos" }
-kermit-bench = { version = "0.1.2", path = "../kermit-bench" }
+kermit-bench = { version = "0.1.2", path = "../kermit-bench", features = ["clap"] }
 kermit-parser = { version = "0.0.3", path = "../kermit-parser" }
 kermit-rdf = { version = "0.1.1", path = "../kermit-rdf" }
 kermit-generate = { version = "0.1.0", path = "../kermit-generate" }
