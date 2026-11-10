@@ -103,12 +103,7 @@ impl Sandbox {
     }
 
     /// `<XDG_CACHE_HOME>/kermit/benchmarks/<name>`, where `bench run` looks.
-    fn cache(&self) -> PathBuf {
-        self.cache_home
-            .path()
-            .join("kermit/benchmarks")
-            .join(&self.name)
-    }
+    fn cache(&self) -> PathBuf { common::generated::bench_dir(self.cache_home.path(), &self.name) }
 
     /// `bench run <name> -i tree-trie -a leapfrog-triejoin <extra>` with the
     /// tool variable `tool_variable` set to a path that does not exist.
