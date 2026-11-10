@@ -187,3 +187,155 @@ mod env_tests {
         tools_from_env::<NoTools>().unwrap();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use {
+        super::{BenchmarkKind, H2o, Job, Lubm, Snap, Watdiv, WatdivBasic},
+        crate::{materialize::kind_name, Cli},
+        clap::{Args, CommandFactory},
+        kermit_bench::{BenchmarkDefinition, GeneratorSpec},
+        std::{
+            collections::{BTreeMap, BTreeSet},
+            fs,
+            path::Path,
+        },
+    };
+
+    /// Every committed `benchmarks/*.yml` with a `generator:` block: its file
+    /// name, the `kind` its YAML writes (read from the raw YAML, so it does not
+    /// pass through the typed spec under test) and the spec it parses to.
+    fn committed_generators() -> Vec<(String, String, GeneratorSpec)> {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("the kermit crate is inside the workspace")
+            .join("benchmarks");
+        let mut files: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "yml"))
+            .collect();
+        files.sort();
+        let mut found = Vec::new();
+        for path in files {
+            let file = path.file_name().unwrap().to_string_lossy().into_owned();
+            let text = fs::read_to_string(&path).unwrap();
+            let yaml: serde_yaml::Value =
+                serde_yaml::from_str(&text).unwrap_or_else(|e| panic!("{file}: {e}"));
+            let Some(generator) = yaml.get("generator") else {
+                continue;
+            };
+            let kind = generator
+                .get("kind")
+                .and_then(|kind| kind.as_str())
+                .unwrap_or_else(|| panic!("{file}: its generator block has no kind"))
+                .to_string();
+            let definition: BenchmarkDefinition =
+                serde_yaml::from_str(&text).unwrap_or_else(|e| panic!("{file}: {e}"));
+            let spec = definition
+                .generator
+                .unwrap_or_else(|| panic!("{file}: a generator block that parsed to no spec"));
+            found.push((file, kind, spec));
+        }
+        found
+    }
+
+    #[test]
+    fn kinds_agree_across_yaml_cli_and_dispatch() {
+        let committed = committed_generators();
+        assert!(
+            !committed.is_empty(),
+            "no committed benchmark has a generator block"
+        );
+        let yaml_kinds: BTreeSet<String> =
+            committed.iter().map(|(_, kind, _)| kind.clone()).collect();
+
+        let cli = Cli::command();
+        let generate = cli
+            .find_subcommand("bench")
+            .and_then(|bench| bench.find_subcommand("gen"))
+            .expect("`bench gen` is a subcommand");
+        let cli_kinds: BTreeSet<String> = generate
+            .get_subcommands()
+            .map(|subcommand| subcommand.get_name().to_string())
+            .filter(|name| name != "help")
+            .collect();
+        assert!(!cli_kinds.is_empty(), "`bench gen` has no subcommands");
+
+        let marker_kinds: BTreeSet<String> = [
+            H2o::KIND,
+            Snap::KIND,
+            Job::KIND,
+            Lubm::KIND,
+            Watdiv::KIND,
+            WatdivBasic::KIND,
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+
+        assert_eq!(
+            yaml_kinds, cli_kinds,
+            "the `kind` values of the committed benchmarks/*.yml and the `bench gen` subcommands \
+             differ: a kind needs a subcommand and a committed YAML (recipe steps 5 and 6)"
+        );
+        assert_eq!(
+            marker_kinds, cli_kinds,
+            "the `KIND` constants and the `bench gen` subcommands differ"
+        );
+        for (file, kind, spec) in &committed {
+            assert_eq!(
+                kind_name(spec),
+                kind,
+                "{file}: `kind_name` of its spec is not the `kind` its YAML writes"
+            );
+        }
+    }
+
+    /// `K`'s tool arguments as `--flag` (without dashes) to environment
+    /// variable. Reads the `Command` clap builds from `K::Tools`; sets nothing.
+    fn tool_env<K: BenchmarkKind>() -> BTreeMap<String, String> {
+        <K::Tools as Args>::augment_args(clap::Command::new("kermit"))
+            .get_arguments()
+            .map(|arg| {
+                let flag = arg
+                    .get_long()
+                    .unwrap_or_else(|| panic!("{}: a tool argument has no long flag", K::KIND))
+                    .to_string();
+                let variable = arg
+                    .get_env()
+                    .unwrap_or_else(|| {
+                        panic!("{}: --{flag} names no environment variable", K::KIND)
+                    })
+                    .to_string_lossy()
+                    .into_owned();
+                (flag, variable)
+            })
+            .collect()
+    }
+
+    fn table(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(flag, variable)| (flag.to_string(), variable.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn tool_flags_name_their_environment_variables() {
+        let watdiv = table(&[
+            ("watdiv-bin", "KERMIT_WATDIV_BIN"),
+            ("no-bwrap", "KERMIT_NO_BWRAP"),
+        ]);
+        assert_eq!(tool_env::<Watdiv>(), watdiv);
+        assert_eq!(tool_env::<WatdivBasic>(), watdiv);
+        assert_eq!(
+            tool_env::<Lubm>(),
+            table(&[("lubm-jar", "KERMIT_LUBM_JAR")])
+        );
+        // The kinds with no external tool to override have no tool argument.
+        assert_eq!(tool_env::<H2o>(), table(&[]));
+        assert_eq!(tool_env::<Snap>(), table(&[]));
+        assert_eq!(tool_env::<Job>(), table(&[]));
+    }
+}
