@@ -5,8 +5,8 @@
 //!
 //! A kind is a marker type in its own file (`h2o.rs`: [`H2o`]) implementing
 //! [`BenchmarkKind`] over its `kermit_bench` spec struct. The `GeneratorSpec`
-//! match in `materialize::dispatch` and the `GenSubcommand` variant are the
-//! two sites that name the marker.
+//! match in `materialize::dispatch`, `materialize::kind_name` and the
+//! `GenSubcommand` variant are the three sites that name the marker.
 
 use kermit_bench::GeneratorSpec;
 

@@ -18,7 +18,8 @@
 //! On a cache hit (matching `spec_hash`), [`materialize`] loads the
 //! cache-side `benchmark.yml` and returns it. On drift it errors with
 //! [`BenchError::SpecDrift`] unless `force` is set, in which case the
-//! cache subdir is wiped and the pipeline re-runs. A cache whose spec matches
+//! cache subdir is wiped (through the kind's `clear`, after its preflight has
+//! passed) and the pipeline re-runs. A cache whose spec matches
 //! but whose pipeline has since changed its output for that spec
 //! ([`MetaHeader::outdated_reason`], e.g. LUBM before issue #74) is handled
 //! the same way, with [`BenchError::OutdatedCache`].
@@ -182,7 +183,8 @@ pub(crate) fn vendored_lubm_jar() -> PathBuf {
 
 /// Resolves the cache subdir for a generator-driven benchmark and either
 /// re-uses it (cache hit), errors with [`BenchError::SpecDrift`] (drift,
-/// `!force`), or wipes it before regenerating (`force`).
+/// `!force`), or regenerates it under `force`: the kind's `clear` removes the
+/// drifted or outdated cache, after the kind's preflight has passed.
 ///
 /// For a static benchmark (`def.generator.is_none()`), returns `def`
 /// unchanged so the caller's existing fetch path takes over — unless it is a
