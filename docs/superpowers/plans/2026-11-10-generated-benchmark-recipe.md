@@ -29,7 +29,7 @@
 | `kermit/tests/{snap,h2o,job}_generate.rs`, `kermit/tests/lubm_mini_oracle.rs` | Moved onto the hook; their own kind-specific checks stay | S2, S9, S10 |
 | `kermit/tests/cli_snap_gen.rs`, `kermit/tests/cli_gen_scale_range.rs` | The summary-line assertion; `watdiv-basic`'s scale range | S5, S8 |
 | `kermit/tests/cli_gen_kinds.rs` (new) | Decision 9: `--force` with a missing tool keeps the drifted cache | S11 |
-| `CLAUDE.md`, `benchmarks/README.md`, `docs/benchmarks/{README,WATDIV,LUBM,H2O,SNAP}.md`, `docs/specs/benchmarking-architecture.md`, `USAGE.md`, `ARCHITECTURE.md`, `README.md` | The recipe and the documentation the spec lists, plus every doc that lists the `bench gen` flags or the tests the plan moves | S12 |
+| `CLAUDE.md`, `benchmarks/README.md`, `docs/benchmarks/{README,WATDIV,LUBM,H2O,SNAP}.md`, `docs/specs/benchmarking-architecture.md`, `USAGE.md`, `ARCHITECTURE.md`, `README.md`, `kermit-rdf/README.md` | The recipe and the documentation the spec lists, plus every doc that lists the `bench gen` flags or the tests the plan moves | S12 |
 
 ## Names contract
 
@@ -69,7 +69,7 @@ Names one story defines and a later one uses. The design session wrote these; af
 - `fn regenerate<K: BenchmarkKind>(spec: &K::Spec, clear: &dyn Fn() -> std::io::Result<()>, bench_name: &str, out_dir: &Path, spec_hash: &str) -> anyhow::Result<()>`: `tools_from_env::<K::Tools>()`, `K::preflight`, `clear()`, then `K::generate` with `Target { out_dir, bench_name, tag: bench_name, spec_hash: Some(spec_hash) }`.
 - `pub(crate) fn kind_name(spec: &GeneratorSpec) -> &'static str`, an exhaustive match returning each arm's `K::KIND`.
 
-**Preflight messages** (unit- and CLI-tested): a missing WatDiv binary names `--watdiv-bin` and `KERMIT_WATDIV_BIN`; a missing LUBM jar keeps today's message, which names `--lubm-jar / KERMIT_LUBM_JAR`; a missing DuckDB keeps `Duckdb::locate`'s message, which names `KERMIT_DUCKDB_BIN` (`cli_job_gen.rs:142`); an unknown LUBM query is `unknown LUBM query: {name}`.
+**Preflight messages** (unit- and CLI-tested): a missing WatDiv binary names `--watdiv-bin` and `KERMIT_WATDIV_BIN`; a missing LUBM jar keeps today's message, which names `--lubm-jar / KERMIT_LUBM_JAR`; a missing DuckDB keeps `Duckdb::locate`'s message, which names `KERMIT_DUCKDB_BIN` (`cli_job_gen.rs:142`); an unknown LUBM query is `unknown LUBM query: {name}` in `preflight`, a defensive guard only: `LubmSpec::validate` runs first on both paths and refuses an unknown name as `lubm generator query '{name}' is not one of q1..q14`, the message a user sees.
 
 **Tests:**
 
@@ -221,7 +221,7 @@ Names one story defines and a later one uses. The design session wrote these; af
   Writes CLAUDE.md's "Adding a static benchmark" (today's text) and "Adding a generated benchmark" (the spec's recipe, steps 0–9) in "Extending the System", plus the Build Commands lines for `bench gen watdiv-basic` and `bench gen lubm --queries`, the kind layer in the `kermit` architecture entry, and the declarative-generator gotcha naming `kermit/src/kinds/`. Then every edit of the spec's "Documentation" section: `benchmarks/README.md`, `docs/benchmarks/README.md`, `docs/benchmarks/WATDIV.md`, `docs/benchmarks/LUBM.md`, `docs/specs/benchmarking-architecture.md`. Docs only.
 
   - **Developer:** intermediate-dev
-  - **Files:** `CLAUDE.md`, `benchmarks/README.md`, `docs/benchmarks/README.md`, `docs/benchmarks/WATDIV.md`, `docs/benchmarks/LUBM.md`, `docs/benchmarks/H2O.md`, `docs/benchmarks/SNAP.md`, `docs/specs/benchmarking-architecture.md`, `USAGE.md`, `ARCHITECTURE.md`, `README.md`
+  - **Files:** `CLAUDE.md`, `benchmarks/README.md`, `docs/benchmarks/README.md`, `docs/benchmarks/WATDIV.md`, `docs/benchmarks/LUBM.md`, `docs/benchmarks/H2O.md`, `docs/benchmarks/SNAP.md`, `docs/specs/benchmarking-architecture.md`, `USAGE.md`, `ARCHITECTURE.md`, `README.md`, `kermit-rdf/README.md`
   - **Interfaces:** documents every name of Stories 1–11
   - **Verify:** `bash -c 'grep -q "^### Adding a generated benchmark" CLAUDE.md && grep -q "^### Adding a static benchmark" CLAUDE.md && ! grep -n "generator-driven RDF" docs/benchmarks/README.md'`
   - **Review:** light (docs only; checked against the spec's recipe)
@@ -7437,7 +7437,7 @@ git commit -m "test(kermit): --force with a missing tool keeps a drifted generat
 ## Story 12: The recipe and the documentation
 
 - **Developer:** intermediate-dev
-- **Files:** `CLAUDE.md`, `benchmarks/README.md`, `docs/benchmarks/README.md`, `docs/benchmarks/WATDIV.md`, `docs/benchmarks/LUBM.md`, `docs/benchmarks/H2O.md`, `docs/benchmarks/SNAP.md`, `docs/specs/benchmarking-architecture.md`, `USAGE.md`, `ARCHITECTURE.md`, `README.md`
+- **Files:** `CLAUDE.md`, `benchmarks/README.md`, `docs/benchmarks/README.md`, `docs/benchmarks/WATDIV.md`, `docs/benchmarks/LUBM.md`, `docs/benchmarks/H2O.md`, `docs/benchmarks/SNAP.md`, `docs/specs/benchmarking-architecture.md`, `USAGE.md`, `ARCHITECTURE.md`, `README.md`, `kermit-rdf/README.md`
 - **Interfaces:** documents every name of Stories 1–11
 - **Verify:** `bash -c 'grep -q "^### Adding a generated benchmark" CLAUDE.md && grep -q "^### Adding a static benchmark" CLAUDE.md && ! grep -n "generator-driven RDF" docs/benchmarks/README.md'`
 - **Review:** light (docs only; checked against the spec's recipe)
@@ -7925,7 +7925,7 @@ with
 
 ```text
 | `--ontology` | canonical Univ-Bench URL | Base IRI for generated entity URIs |
-| `--queries` | all 14 | Comma-separated subset to emit (`q2,q9`), the YAML `queries:` key; an unknown name fails with `unknown LUBM query: {name}` |
+| `--queries` | all 14 | Comma-separated subset to emit (`q2,q9`), the YAML `queries:` key; an unknown or repeated name is refused before anything runs (`lubm generator query 'q99' is not one of q1..q14`) |
 ```
 
 - [ ] **Step 4: Run it to see it pass**
@@ -8077,7 +8077,7 @@ with
 with
 
 ```text
-| `kermit-bench/src/definition.rs` (`clap_tests::value_enum_names_are_the_spec_names`) | The CLI's order names (and SNAP's graph and query names) equal the spec's serde names | always; runs under `--features clap`, which `cargo test -p kermit` also turns on |
+| `kermit-bench/src/definition.rs` (`clap_tests::value_enum_names_are_the_spec_names`) | The CLI's order names (and SNAP's graph and query names) equal the spec's serde names | always; runs under `--features clap`, which the workspace `cargo test` turns on (the binary enables it); `cargo test -p kermit-bench` alone does not |
 | `kermit/src/bench/gen.rs` (`h2o_flags_default_and_enforce_the_floor`) | `--seed` and `--order` default as documented and `--scale` enforces the floor | always |
 | `kermit/src/kinds/h2o.rs` (`bench_name_is_scale_and_tag`) | The benchmark name is `h2o-<scale>-<tag>` | always |
 ```
@@ -8091,7 +8091,7 @@ with
 with
 
 ```text
-| `kermit-bench/src/definition.rs` (`clap_tests::value_enum_names_are_the_spec_names`) | The CLI's value names equal the spec's serde names | always; runs under `--features clap`, which `cargo test -p kermit` also turns on |
+| `kermit-bench/src/definition.rs` (`clap_tests::value_enum_names_are_the_spec_names`) | The CLI's value names equal the spec's serde names | always; runs under `--features clap`, which the workspace `cargo test` turns on (the binary enables it); `cargo test -p kermit-bench` alone does not |
 | `kermit/src/bench/gen.rs` (`snap_flags_conflict_and_require_as_documented`) | `--graph` and `--url`/`--sha256` conflict and require as documented | always |
 | `kermit/src/kinds/snap.rs` (`bench_name_follows_the_graph_or_the_url_stem`) | The benchmark name follows the graph or the URL's stem | always |
 ```
@@ -8124,9 +8124,12 @@ git commit -m "docs(benchmarks): h2o and snap quote the driver's summary line an
 **Files:**
 - Modify: `USAGE.md:402-405` (the generator-YAML paragraph)
 - Modify: `USAGE.md:439-497` (the `bench gen watdiv` and `bench gen lubm` sections, and a new `bench gen watdiv-basic` section)
+- Modify: `ARCHITECTURE.md:426` (the generator-driven kind list: add `watdiv-basic`, the `kermit-rdf` pipelines being `watdiv`, `watdiv-basic` and `lubm`)
 - Modify: `ARCHITECTURE.md:449`
 - Modify: `ARCHITECTURE.md:492`
 - Modify: `README.md:94`
+- Modify: `USAGE.md:443-445` and `USAGE.md:471` (the unenforced "`--tag` must contain a non-numeric character" rule: replace with what `bench gen` enforces, that a tag making the name of a workspace benchmark is refused)
+- Modify: `kermit-rdf/README.md:5` (`bench gen watdiv|lubm` becomes `bench gen watdiv|watdiv-basic|lubm`, dispatched through `kermit/src/kinds/` rather than `kermit/src/materialize.rs`)
 
 - [ ] **Step 1: Write the failing check**
 
@@ -8179,8 +8182,8 @@ unset, `0`, `false`, `no`, `off` or empty keep bwrap, anything else skips it.
 
 The same vendored `watdiv` binary, run for the Basic Testing workload: the 20
 fixed L/S/F/C query templates of `benchmarks/watdiv-basic.yml`, so there are no
-stress flags. The benchmark is named `watdiv-basic-<scale>-<tag>`; as for
-`bench gen watdiv`, `--tag` must contain a non-numeric character.
+stress flags. The benchmark is named `watdiv-basic-<scale>-<tag>`; a tag that makes
+the name of a workspace benchmark is refused.
 
 ```sh
 kermit bench gen watdiv-basic --scale 10 --tag dev
