@@ -149,7 +149,14 @@ The design relies on that and pins it rather than assuming it:
   `spec_hash` of every committed `benchmarks/*.yml` with a `generator:` block (42 files on
   2026-11-10, all six kinds), read from the workspace, plus, per kind, the hash of a spec that
   omits every optional key and of the same spec with every default written out, which must be
-  equal. The test fails naming the file and both hashes.
+  equal. The test fails naming the file and both hashes. It also pins, per kind, a
+  **fully-populated form**: every optional key present with a non-default value (WatDiv every
+  `stress` field, `allow_join_vertex: true`; LUBM `seed`, `threads`, `start_index`, `ontology`
+  and `queries`; SNAP once as `graph` + `queries` and once as `url` + `sha256` + `queries`; H2O
+  `seed` and `order: sorted`), since the committed YAMLs leave some fields at their defaults and
+  the move into per-kind structs could reorder or re-serialize exactly those. Its hashes are
+  printed by the same ignored printer as the other tables, never typed by hand (decided
+  2026-11-10, Story 1 review).
 - Typing is also why the hash cannot be taken over the raw YAML mapping: today an omitted `seed:`
   hashes as `seed: 108` and key order does not matter, because the YAML is parsed into the typed
   spec and the typed value is serialized.
