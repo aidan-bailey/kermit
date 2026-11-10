@@ -11,8 +11,9 @@
 use kermit_bench::GeneratorSpec;
 
 mod h2o;
+mod snap;
 
-pub(crate) use h2o::H2o;
+pub(crate) use {h2o::H2o, snap::Snap};
 
 /// One generated-benchmark kind: how `bench gen <kind>` names it, and how both
 /// `bench gen` and `materialize` turn its spec into a cache directory.

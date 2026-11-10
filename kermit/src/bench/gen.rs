@@ -179,6 +179,9 @@ pub(crate) enum GenSubcommand {
         spec: kermit_bench::SnapSpec,
 
         #[command(flatten)]
+        tools: crate::kinds::NoTools,
+
+        #[command(flatten)]
         target: GenTarget,
     },
 
@@ -251,8 +254,9 @@ pub(crate) fn run(subcommand: GenSubcommand) -> anyhow::Result<()> {
 
         | GenSubcommand::Snap {
             spec,
+            tools,
             target,
-        } => run_gen_snap(spec, target),
+        } => gen::<crate::kinds::Snap>(spec, tools, target),
 
         | GenSubcommand::H2o {
             spec,
@@ -451,82 +455,6 @@ fn run_gen_lubm(
     Ok(())
 }
 
-/// The name of a `bench gen snap` benchmark: `snap-<name>-<tag>`, where
-/// `<name>` is the graph's name or the URL's file name up to its first `.`
-/// (`.../com-orkut.ungraph.txt.gz` gives `com-orkut`).
-///
-/// A URL with no such name (one ending in `/`, or in `/.gz`) is an error that
-/// names it. Whether the result is a portable filename is not checked here:
-/// `BenchmarkDefinition::validate` does that for the finished name.
-fn snap_bench_name(
-    graph: Option<kermit_bench::SnapGraph>, url: Option<&str>, tag: &str,
-) -> anyhow::Result<String> {
-    let name = match (graph, url) {
-        | (Some(g), _) => g.name(),
-        | (None, Some(u)) => {
-            let Some(stem) = kermit_generate::snap::url_stem(u) else {
-                anyhow::bail!("--url {u:?} has no file name to name the benchmark by");
-            };
-            stem
-        },
-        | (None, None) => anyhow::bail!("pass --graph, or --url together with --sha256"),
-    };
-    Ok(format!("snap-{name}-{tag}"))
-}
-
-/// Handler for `bench gen snap`: download (or take) a SNAP edge list and write
-/// a benchmark from it through [`kermit_generate::snap::SnapGenerator`].
-///
-/// The benchmark is named by [`snap_bench_name`]. The name, the digest and
-/// the URL are checked once, by validating the equivalent declarative spec,
-/// before anything is downloaded. The run has no `spec_hash`, like every
-/// imperative `bench gen`.
-fn run_gen_snap(spec: kermit_bench::SnapSpec, target: GenTarget) -> anyhow::Result<()> {
-    use kermit_generate::snap::{SnapGenerator, SnapSource};
-
-    let bench_name = snap_bench_name(spec.graph, spec.url.as_deref(), &target.tag)?;
-
-    BenchmarkDefinition {
-        name: bench_name.clone(),
-        description: String::new(),
-        relations: vec![],
-        queries: vec![],
-        generator: Some(spec.clone().into()),
-    }
-    .validate()?;
-
-    let kermit_bench::SnapSpec {
-        graph,
-        url,
-        sha256,
-        queries,
-    } = spec;
-    let source = match (graph, url, sha256) {
-        | (Some(g), None, None) => SnapSource::named(g),
-        | (None, Some(url), Some(sha256)) => SnapSource::Remote {
-            url,
-            sha256,
-        },
-        | _ => anyhow::bail!("pass --graph, or --url together with --sha256"),
-    };
-    target.refuse_workspace_name(&bench_name)?;
-    let out = target.prepare("snap", &bench_name)?;
-    let generator = SnapGenerator::new(
-        kermit_rdf::generator::Target {
-            out_dir: &out,
-            bench_name: &bench_name,
-            tag: &target.tag,
-            spec_hash: None,
-        },
-        graph,
-        source,
-        queries.as_deref(),
-    );
-    kermit_generate::run(&generator)?;
-    eprintln!("snap benchmark written to {}", out.display());
-    Ok(())
-}
-
 /// Handler for `bench gen job`: generate one JOB template into
 /// `job-{template}-{tag}` through `kermit-generate`, with no spec hash (like
 /// `bench gen lubm`). The range and the benchmark's name are checked first and
@@ -546,7 +474,7 @@ fn run_gen_job(spec: kermit_bench::JobSpec, target: GenTarget) -> anyhow::Result
         TEMPLATES.end()
     );
     let bench_name = format!("job-{template}-{}", target.tag);
-    // The name is checked here, as `run_gen_snap` does, because `run` would
+    // The name is checked here, as `gen` does, because `run` would
     // check it only after the raw cache and every filter had been built.
     BenchmarkDefinition {
         name: bench_name.clone(),
@@ -591,33 +519,6 @@ mod tests {
         },
         clap::Parser,
     };
-
-    /// A graph names the benchmark by its name, a URL by its file name up to
-    /// the first `.`, and a URL with no file name is refused naming the URL.
-    #[test]
-    fn snap_bench_name_follows_the_graph_or_the_url_stem() {
-        use kermit_bench::SnapGraph;
-
-        assert_eq!(
-            snap_bench_name(Some(SnapGraph::ComAmazon), None, "dev").unwrap(),
-            "snap-com-amazon-dev"
-        );
-        assert_eq!(
-            snap_bench_name(
-                None,
-                Some("https://h.invalid/d/com-orkut.ungraph.txt.gz"),
-                "dev"
-            )
-            .unwrap(),
-            "snap-com-orkut-dev"
-        );
-        for url in ["https://h.invalid/d/", "https://h.invalid/d/.gz"] {
-            let err = snap_bench_name(None, Some(url), "dev")
-                .unwrap_err()
-                .to_string();
-            assert!(err.contains(url), "{err}");
-        }
-    }
 
     /// `--graph` xor (`--url` with `--sha256`) is required, the pairs require
     /// each other, `--queries` splits on commas, and a name outside the enums

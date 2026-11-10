@@ -248,7 +248,7 @@ fn bench_gen_snap_from_a_url_then_bench_run_verifies_every_cell() {
     let generated = sandbox.gen_snap(&server.url, &sha256);
     let text = combined(&generated);
     assert!(generated.status.success(), "{text}");
-    assert!(text.contains("snap benchmark written to"), "{text}");
+    assert!(text.contains("[gen snap] wrote"), "{text}");
     assert!(text.contains("snap-mini-t"), "{text}");
     assert_eq!(server.connections(), 1, "one download");
 

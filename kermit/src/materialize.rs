@@ -28,13 +28,10 @@ use {
     crate::kinds::{tools_from_env, BenchmarkKind, H2o},
     anyhow::Context,
     kermit_bench::{
-        BenchError, BenchmarkDefinition, GeneratorSpec, JobSpec, LubmSpec, SnapGraph, SnapQuery,
-        SnapSpec, WatdivBasicSpec, WatdivSpec, WatdivStressSpec,
+        BenchError, BenchmarkDefinition, GeneratorSpec, JobSpec, LubmSpec, WatdivBasicSpec,
+        WatdivSpec, WatdivStressSpec,
     },
-    kermit_generate::{
-        job::{duckdb::Duckdb, raw, JobGenerator},
-        snap::{SnapGenerator, SnapSource},
-    },
+    kermit_generate::job::{duckdb::Duckdb, raw, JobGenerator},
     kermit_rdf::generator::{MetaHeader, Target},
     std::{
         fs,
@@ -332,22 +329,8 @@ fn dispatch(
                 spec_hash,
             )
         },
-        | GeneratorSpec::Snap(SnapSpec {
-            graph,
-            url,
-            sha256,
-            queries,
-        }) => {
-            clear()?;
-            run_snap(
-                *graph,
-                url.as_deref(),
-                sha256.as_deref(),
-                queries.as_deref(),
-                bench_name,
-                out_dir,
-                spec_hash,
-            )
+        | GeneratorSpec::Snap(spec) => {
+            regenerate::<crate::kinds::Snap>(spec, clear, bench_name, out_dir, spec_hash)
         },
         | GeneratorSpec::H2o(spec) => {
             regenerate::<H2o>(spec, clear, bench_name, out_dir, spec_hash)
@@ -396,7 +379,7 @@ pub(crate) fn kind_name(spec: &GeneratorSpec) -> &'static str {
         } => "lubm",
         | GeneratorSpec::Snap {
             ..
-        } => "snap",
+        } => crate::kinds::Snap::KIND,
         | GeneratorSpec::H2o(_) => H2o::KIND,
         | GeneratorSpec::Job {
             ..
@@ -523,33 +506,6 @@ fn run_lubm(
     };
     kermit_rdf::lubm::pipeline::run_lubm_pipeline(&inputs)
         .map_err(|e| anyhow::anyhow!("lubm pipeline failed: {e}"))?;
-    Ok(())
-}
-
-/// Runs the SNAP generator for a `kind: snap` spec into `out_dir`, passing
-/// `spec_hash` through so it lands in the produced `meta.json`. A named
-/// `graph` fetches its pinned download; otherwise `url` and `sha256` name it.
-/// Validation guarantees one of the two, so the `bail!` below is unreachable
-/// from a validated spec.
-fn run_snap(
-    graph: Option<SnapGraph>, url: Option<&str>, sha256: Option<&str>,
-    queries: Option<&[SnapQuery]>, bench_name: &str, out_dir: &Path, spec_hash: &str,
-) -> anyhow::Result<()> {
-    let source = match (graph, url, sha256) {
-        | (Some(graph), ..) => SnapSource::named(graph),
-        | (None, Some(url), Some(sha256)) => SnapSource::Remote {
-            url: url.to_string(),
-            sha256: sha256.to_string(),
-        },
-        | (None, ..) => anyhow::bail!("a snap spec needs a graph, or a url with a sha256"),
-    };
-    let target = Target {
-        out_dir,
-        bench_name,
-        tag: bench_name,
-        spec_hash: Some(spec_hash),
-    };
-    kermit_generate::run(&SnapGenerator::new(target, graph, source, queries))?;
     Ok(())
 }
 
@@ -999,18 +955,6 @@ queries:
         let (got, source) = resolve_workspace_root(None, &tmp.path().join("x/y"), fallback);
         assert_eq!(got, fallback);
         assert_eq!(source, RootSource::CompileTime);
-    }
-
-    /// Validation makes a spec with neither a graph nor a `url` + `sha256`
-    /// pair unreachable here; the arm still fails loudly, and before it writes.
-    #[test]
-    fn run_snap_without_a_source_is_an_error() {
-        let dir = tempfile::tempdir().unwrap();
-        for (url, sha256) in [(None, None), (Some("https://h/x.gz"), None)] {
-            let err = run_snap(None, url, sha256, None, "snap-x", dir.path(), "h").unwrap_err();
-            assert!(err.to_string().contains("needs a graph"), "{err:#}");
-        }
-        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
     /// `kind: h2o` through `materialize` (#95, D11): a miss generates, a hit
