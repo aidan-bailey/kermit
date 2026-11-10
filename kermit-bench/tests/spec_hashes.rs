@@ -4,8 +4,9 @@
 //! and `materialize` compares it with each cache's `meta.json`. A change to
 //! how any committed spec serializes would make every cache of that kind
 //! `SpecDrift`, refused without `--force`. These tests record the hash of each
-//! committed spec, and of each kind's bare form, so a refactor of the spec
-//! types cannot move one unnoticed.
+//! committed spec, of each kind's bare form, and of a fully-populated form of
+//! each kind (every optional key present with a non-default value), so a
+//! refactor of the spec types cannot move one unnoticed.
 //!
 //! The tables below are printed by `print_committed_spec_hashes`
 //! (`cargo test -p kermit-bench --test spec_hashes -- --ignored --nocapture`),
@@ -222,6 +223,30 @@ const OMITTED_DEFAULTS: &[(&str, &str)] = &[
     ),
 ];
 
+/// `(form name, spec_hash)` of each form in `FULLY_POPULATED`.
+const FULLY_POPULATED_HASHES: &[(&str, &str)] = &[
+    (
+        "watdiv",
+        "ec04dfa62fe765ef693c15122359a2cb86f4b1efd4527526a90de642f4beabeb",
+    ),
+    (
+        "lubm",
+        "77229ed2c843f1cd5f3a6756a728ac7242be9bb1ba1e63eb0f85be59eb54b2a2",
+    ),
+    (
+        "snap-graph",
+        "cf70d982338eb38afd62464f324e784d5884cf384c753375378423bf8eab9f87",
+    ),
+    (
+        "snap-url",
+        "f97d1f7f182fe85062300dbac9c7eca0738ca02bd881817b8af108941b02aedb",
+    ),
+    (
+        "h2o",
+        "9157d32787a65b2b7eac369448d245147c41bd11cc7df8f5b7643d8f55f03dd1",
+    ),
+];
+
 /// One kind's spec written three ways, as the text under `generator:`.
 struct KindForms {
     /// The `kind:` value.
@@ -273,6 +298,36 @@ const KIND_FORMS: &[KindForms] = &[
         written: "kind: job\ntemplate: 6\n",
         changed: None,
     },
+];
+
+/// One spec with every optional key present and non-default, as the text
+/// under `generator:`. `job` has no optional key, so its bare form covers it.
+/// SNAP's `graph` conflicts with `url` and `sha256`, so it has two forms.
+const FULLY_POPULATED: &[(&str, &str)] = &[
+    (
+        "watdiv",
+        "kind: watdiv\nscale: 7\nstress:\n  max_query_size: 6\n  query_count: 21\n  \
+         constants_per_query: 3\n  allow_join_vertex: true\n",
+    ),
+    (
+        "lubm",
+        "kind: lubm\nscale: 2\nseed: 3\nthreads: 2\nstart_index: 4\nontology: \
+         \"http://example.org/univ-bench.owl\"\nqueries: [q3, q1]\n",
+    ),
+    (
+        "snap-graph",
+        "kind: snap\ngraph: com-dblp\nqueries: [clique4, triangle]\n",
+    ),
+    (
+        "snap-url",
+        "kind: snap\nurl: \"https://example.org/graph.txt.gz\"\nsha256: \
+         \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"\n\
+         queries: [cycle4, path3]\n",
+    ),
+    (
+        "h2o",
+        "kind: h2o\nscale: 10000001\nseed: 109\norder: sorted\n",
+    ),
 ];
 
 /// The spec a `generator:` block names, parsed and validated through a
@@ -377,8 +432,31 @@ fn omitted_defaults_hash_as_written_defaults() {
     }
 }
 
-/// Prints `COMMITTED` and `OMITTED_DEFAULTS` as they appear in this file. Run
-/// by hand on code whose serialization is the one to keep.
+#[test]
+fn fully_populated_forms_keep_their_hashes() {
+    let pinned: BTreeMap<&str, &str> = FULLY_POPULATED_HASHES.iter().copied().collect();
+    assert_eq!(
+        pinned.len(),
+        FULLY_POPULATED.len(),
+        "the pin holds {} forms, not {}: regenerate it with `print_committed_spec_hashes`",
+        pinned.len(),
+        FULLY_POPULATED.len()
+    );
+    for (name, block) in FULLY_POPULATED {
+        let hash = spec_of(block).spec_hash();
+        let expected = pinned
+            .get(name)
+            .unwrap_or_else(|| panic!("{name} is not pinned (its spec_hash is {hash})"));
+        assert_eq!(
+            &hash, expected,
+            "{name}: spec_hash is {hash} but the pin records {expected}"
+        );
+    }
+}
+
+/// Prints `COMMITTED`, `OMITTED_DEFAULTS` and `FULLY_POPULATED_HASHES` as they
+/// appear in this file. Run by hand on code whose serialization is the one to
+/// keep.
 #[test]
 #[ignore = "prints the pin tables; run by hand"]
 fn print_committed_spec_hashes() {
@@ -397,6 +475,13 @@ fn print_committed_spec_hashes() {
             forms.kind,
             spec_of(forms.omitted).spec_hash()
         );
+    }
+    println!("];");
+    println!();
+    println!("/// `(form name, spec_hash)` of each form in `FULLY_POPULATED`.");
+    println!("const FULLY_POPULATED_HASHES: &[(&str, &str)] = &[");
+    for (name, block) in FULLY_POPULATED {
+        println!("    (\"{name}\", \"{}\"),", spec_of(block).spec_hash());
     }
     println!("];");
 }
