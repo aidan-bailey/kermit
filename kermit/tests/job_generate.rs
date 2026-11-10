@@ -17,11 +17,18 @@
 mod common;
 
 use {
+    clap::ValueEnum,
     common::{
         generated::{assert_every_cell_answers_expected, bench_dir},
         job::{build_raw_cache, csv_dir, fixture_dir, locate_or_skip},
+        utils::{catalog_of, join_under_planner, load_parquet_inputs, JoinEntry},
     },
+    kermit_algos::{HashTriejoin, JoinQuery, LeapfrogTriejoin, Optimiser, Planner},
     kermit_bench::{discovery::load_benchmark, BenchmarkDefinition},
+    kermit_ds::{
+        BinarySeek, Cardinality, ColumnTrie, EagerExpansion, GallopingSeek, HashTrie, KeyLevels,
+        LazyExpansion, LinearSeek, NoPruning, Relation, SingletonPruning, TreeTrie,
+    },
     kermit_generate::{
         job::{
             duckdb::Duckdb,
@@ -31,6 +38,7 @@ use {
         },
         run, GeneratedMeta,
     },
+    kermit_iters::{FxHashStrategy, SipHashStrategy},
     kermit_rdf::generator::Target,
     std::{
         collections::{BTreeMap, BTreeSet},
@@ -38,6 +46,25 @@ use {
         path::{Path, PathBuf},
     },
 };
+
+type HashTrieSip = HashTrie<SipHashStrategy>;
+type HashTrieFx = HashTrie<FxHashStrategy>;
+type HashTrieSipPruned = HashTrie<SipHashStrategy, SingletonPruning>;
+type HashTrieFxPruned = HashTrie<FxHashStrategy, SingletonPruning>;
+type HashTrieSipLazy = HashTrie<SipHashStrategy, NoPruning, LazyExpansion>;
+type HashTrieFxLazy = HashTrie<FxHashStrategy, NoPruning, LazyExpansion>;
+type HashTrieSipPrunedLazy = HashTrie<SipHashStrategy, SingletonPruning, LazyExpansion>;
+type HashTrieFxPrunedLazy = HashTrie<FxHashStrategy, SingletonPruning, LazyExpansion>;
+/// Join-key levels (#116), beside the all-levels tries above.
+type HashTrieSipKeys = HashTrie<SipHashStrategy, NoPruning, EagerExpansion, KeyLevels>;
+type HashTrieSipPrunedLazyKeys =
+    HashTrie<SipHashStrategy, SingletonPruning, LazyExpansion, KeyLevels>;
+type TreeTrieLinear = TreeTrie<LinearSeek>;
+type TreeTrieBinary = TreeTrie<BinarySeek>;
+type TreeTrieGalloping = TreeTrie<GallopingSeek>;
+type ColumnTrieLinear = ColumnTrie<LinearSeek>;
+type ColumnTrieBinary = ColumnTrie<BinarySeek>;
+type ColumnTrieGalloping = ColumnTrie<GallopingSeek>;
 
 /// The tag and spec hash every generation here passes in its `Target`.
 const TAG: &str = "fixture";
@@ -439,19 +466,85 @@ fn relations_hold_filtered_rows_in_id_order() {
     }
 }
 
+/// kermit's count of `bench`'s queries over the relations in `dir`, joined as
+/// `R` by `JA` under every optimiser, against each query's `expected`
+/// (DuckDB's `COUNT(*)`). One line per disagreement.
+fn mismatches<R: Relation + Cardinality, JA: JoinEntry<R>>(
+    bench: &BenchmarkDefinition, dir: &Path,
+) -> Vec<String> {
+    let mut found = Vec::new();
+    for &optimiser in Optimiser::value_variants() {
+        let planner = Planner::new(optimiser.instantiate());
+        let label = format!(
+            "{} / {}",
+            std::any::type_name::<R>(),
+            optimiser.axis_value()
+        );
+        let inputs = load_parquet_inputs(
+            dir,
+            bench
+                .relations
+                .iter()
+                .map(|relation| relation.name.as_str()),
+        );
+        let catalog = catalog_of(&inputs, planner.required_statistics());
+        for query in &bench.queries {
+            let parsed: JoinQuery = query.query.parse().expect("generated Datalog parses");
+            let want = query.expected.expect("every JOB query carries its count");
+            match join_under_planner::<R, JA>(&catalog, parsed, &planner) {
+                | Ok((rows, _)) if rows.len() as u64 == want => {},
+                | Ok((rows, _)) => found.push(format!(
+                    "[{label}] {}: got {}, expected {want}",
+                    query.name,
+                    rows.len()
+                )),
+                | Err(error) => found.push(format!("[{label}] {}: {error}", query.name)),
+            }
+        }
+    }
+    found
+}
+
+/// The Layouts the hook's default-Layout sweep does not reach, joined
+/// in-process: the six sorted tries (every seek strategy) under LFTJ and the
+/// HashTrie Layouts (hasher, pruning, expansion, join-key levels) under Hash
+/// Triejoin.
+fn layout_cells() -> [fn(&BenchmarkDefinition, &Path) -> Vec<String>; 16] {
+    [
+        mismatches::<TreeTrieLinear, LeapfrogTriejoin>,
+        mismatches::<TreeTrieBinary, LeapfrogTriejoin>,
+        mismatches::<TreeTrieGalloping, LeapfrogTriejoin>,
+        mismatches::<ColumnTrieLinear, LeapfrogTriejoin>,
+        mismatches::<ColumnTrieBinary, LeapfrogTriejoin>,
+        mismatches::<ColumnTrieGalloping, LeapfrogTriejoin>,
+        mismatches::<HashTrieSip, HashTriejoin>,
+        mismatches::<HashTrieFx, HashTriejoin>,
+        mismatches::<HashTrieSipPruned, HashTriejoin>,
+        mismatches::<HashTrieFxPruned, HashTriejoin>,
+        mismatches::<HashTrieSipLazy, HashTriejoin>,
+        mismatches::<HashTrieFxLazy, HashTriejoin>,
+        mismatches::<HashTrieSipPrunedLazy, HashTriejoin>,
+        mismatches::<HashTrieFxPrunedLazy, HashTriejoin>,
+        mismatches::<HashTrieSipKeys, HashTriejoin>,
+        mismatches::<HashTrieSipPrunedLazyKeys, HashTriejoin>,
+    ]
+}
+
 /// Every query of templates 1 and 2 returns DuckDB's `COUNT(*)` on every cell,
 /// under every optimiser.
 ///
 /// The hook (`common/generated.rs`) runs `bench probe -i all -a all` over each
 /// generated cache once per optimiser, so a cell or an optimiser added later
-/// reaches this test with no edit here. Query `2b` selects no name, so its
-/// `expected` is 0 and an empty relation must still verify.
+/// reaches this test with no edit here; it runs default Layouts only, so the
+/// others are joined in-process beside it (`layout_cells`). Query `2b` selects
+/// no name, so its `expected` is 0 and an empty relation must still verify.
 #[test]
 fn counts_match_duckdb_on_every_cell() {
     let Some(fixture) = Fixture::build("counts_match_duckdb_on_every_cell", false) else {
         return;
     };
     let cache = tempfile::tempdir().unwrap();
+    let mut found = Vec::new();
     for template in [1u8, 2] {
         fixture.generate_in_cache(template, cache.path());
         let name = format!("job-{template}");
@@ -466,7 +559,20 @@ fn counts_match_duckdb_on_every_cell() {
             );
         }
         assert_every_cell_answers_expected(cache.path(), &name);
+
+        let out = bench_dir(cache.path(), &name);
+        for sweep in layout_cells() {
+            found.extend(sweep(&bench, &out));
+        }
     }
+    assert!(
+        found.is_empty(),
+        "{} count mismatches across {} Layout cells x {} optimisers x 2 templates:\n{}",
+        found.len(),
+        layout_cells().len(),
+        Optimiser::value_variants().len(),
+        found.join("\n")
+    );
 }
 
 #[test]
