@@ -1,10 +1,13 @@
-//! End-to-end CLI smoke test for `kermit bench gen watdiv`.
+//! End-to-end CLI smoke tests for `kermit bench gen watdiv` and `watdiv-basic`.
 //!
 //! Skipped on non-Linux/non-x86_64 hosts, hosts without `bwrap`, hosts where
 //! the vendored binary can't load (e.g. NixOS w/o libstdc++ on the FHS path),
 //! and hosts where bwrap can't bind /usr/share/dict/words.
 
-use std::{path::PathBuf, process::Command};
+use {
+    kermit_bench::BenchmarkDefinition,
+    std::{path::PathBuf, process::Command},
+};
 
 fn vendor_watdiv_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -89,6 +92,38 @@ fn watdiv_gen_sf1_smoke_test() {
     assert!(bench_dir.join("benchmark.yml").exists());
     assert!(bench_dir.join("meta.json").exists());
     assert!(bench_dir.join("dict.parquet").exists());
+}
+
+/// `bench gen watdiv-basic` writes the 20 fixed Basic Testing templates as
+/// queries of `watdiv-basic-<scale>-<tag>`.
+#[test]
+fn watdiv_basic_gen_sf1_smoke_test() {
+    if skip_unsupported() {
+        return;
+    }
+    let out = tempfile::tempdir().unwrap();
+    let status = Command::new(env!("CARGO_BIN_EXE_kermit"))
+        .args([
+            "bench",
+            "gen",
+            "watdiv-basic",
+            "--scale",
+            "1",
+            "--tag",
+            "smoke",
+        ])
+        .arg("--output-dir")
+        .arg(out.path())
+        .status()
+        .expect("failed to run kermit");
+    assert!(status.success(), "gen watdiv-basic failed");
+
+    let bench_dir = out.path().join("watdiv-basic-1-smoke");
+    assert!(bench_dir.join("meta.json").exists());
+    assert!(bench_dir.join("dict.parquet").exists());
+    let yaml = std::fs::read_to_string(bench_dir.join("benchmark.yml")).unwrap();
+    let bench: BenchmarkDefinition = serde_yaml::from_str(&yaml).unwrap();
+    assert_eq!(bench.queries.len(), 20, "the 20 Basic Testing templates");
 }
 
 /// `KERMIT_NO_BWRAP` is a boolean (clap's `FalseyValueParser`), so `0` and `1`
