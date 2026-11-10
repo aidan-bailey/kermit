@@ -172,6 +172,14 @@ mod tests {
         assert_eq!(selected[13], "q14");
     }
 
+    /// With no flag, `preflight` falls back to the vendored jar, which is
+    /// committed, so it exists in every checkout.
+    #[test]
+    fn preflight_falls_back_to_the_vendored_jar() {
+        let ready = Lubm::preflight(&spec(1, None), LubmTools::default()).unwrap();
+        assert_eq!(ready.jar, vendored_lubm_jar());
+    }
+
     /// A missing jar is refused before anything is created, and the message
     /// names the path, the flag and the environment variable.
     #[test]
