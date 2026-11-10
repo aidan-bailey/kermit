@@ -25,10 +25,10 @@
 //! the same way, with [`BenchError::OutdatedCache`].
 
 use {
-    crate::kinds::{tools_from_env, BenchmarkKind, H2o},
+    crate::kinds::{tools_from_env, BenchmarkKind, H2o, Lubm},
     anyhow::Context,
     kermit_bench::{
-        BenchError, BenchmarkDefinition, GeneratorSpec, LubmSpec, WatdivBasicSpec, WatdivSpec,
+        BenchError, BenchmarkDefinition, GeneratorSpec, WatdivBasicSpec, WatdivSpec,
         WatdivStressSpec,
     },
     kermit_rdf::generator::{MetaHeader, Target},
@@ -307,26 +307,8 @@ fn dispatch(
             clear()?;
             run_watdiv_basic(*scale, bench_name, out_dir, spec_hash)
         },
-        | GeneratorSpec::Lubm(LubmSpec {
-            scale,
-            seed,
-            threads,
-            start_index,
-            ontology,
-            queries,
-        }) => {
-            clear()?;
-            run_lubm(
-                *scale,
-                *seed,
-                *threads,
-                *start_index,
-                ontology,
-                queries.as_deref(),
-                bench_name,
-                out_dir,
-                spec_hash,
-            )
+        | GeneratorSpec::Lubm(spec) => {
+            regenerate::<Lubm>(spec, clear, bench_name, out_dir, spec_hash)
         },
         | GeneratorSpec::Snap(spec) => {
             regenerate::<crate::kinds::Snap>(spec, clear, bench_name, out_dir, spec_hash)
@@ -370,9 +352,7 @@ pub(crate) fn kind_name(spec: &GeneratorSpec) -> &'static str {
         | GeneratorSpec::WatdivBasic {
             ..
         } => "watdiv-basic",
-        | GeneratorSpec::Lubm {
-            ..
-        } => "lubm",
+        | GeneratorSpec::Lubm(_) => <Lubm as BenchmarkKind>::KIND,
         | GeneratorSpec::Snap {
             ..
         } => crate::kinds::Snap::KIND,
@@ -454,63 +434,12 @@ fn run_watdiv_basic(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
-fn run_lubm(
-    scale: u32, seed: u32, threads: u32, start_index: u32, ontology: &str,
-    query_subset: Option<&[String]>, bench_name: &str, out_dir: &Path, spec_hash: &str,
-) -> anyhow::Result<()> {
-    let jar = std::env::var_os("KERMIT_LUBM_JAR")
-        .map(PathBuf::from)
-        .unwrap_or_else(vendored_lubm_jar);
-    if !jar.exists() {
-        anyhow::bail!(
-            "LUBM-UBA jar not found at {jar:?}; build with `mvn package` in lubm-uba-rs and copy \
-             to kermit-rdf/vendor/lubm-uba/, or override with KERMIT_LUBM_JAR"
-        );
-    }
-    let all_queries = kermit_rdf::lubm::queries::lubm_query_specs(
-        kermit_rdf::lubm::queries::lubm_reference_applies(scale, seed, start_index),
-    );
-    let queries: Vec<kermit_rdf::lubm::pipeline::LubmQuerySpec> = match query_subset {
-        | Some(names) => {
-            let mut selected = Vec::with_capacity(names.len());
-            for name in names {
-                let q = all_queries
-                    .iter()
-                    .find(|q| q.name == *name)
-                    .ok_or_else(|| anyhow::anyhow!("unknown LUBM query: {name}"))?;
-                selected.push(q.clone());
-            }
-            selected
-        },
-        | None => all_queries,
-    };
-    let inputs = kermit_rdf::lubm::pipeline::LubmPipelineInputs {
-        driver: kermit_rdf::lubm::driver::LubmDriverInputs {
-            jar_path: &jar,
-            scale,
-            seed,
-            start_index,
-            threads,
-            ontology_iri: ontology,
-        },
-        out_dir,
-        bench_name,
-        tag: bench_name,
-        queries: &queries,
-        spec_hash: Some(spec_hash),
-    };
-    kermit_rdf::lubm::pipeline::run_lubm_pipeline(&inputs)
-        .map_err(|e| anyhow::anyhow!("lubm pipeline failed: {e}"))?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use {
         super::*,
         crate::kinds::testing::{self, Probe},
-        kermit_bench::{H2oOrder, H2oSpec, JobSpec, QueryDefinition, RelationSource},
+        kermit_bench::{H2oOrder, H2oSpec, JobSpec, LubmSpec, QueryDefinition, RelationSource},
     };
 
     fn static_def() -> BenchmarkDefinition {
@@ -667,6 +596,14 @@ queries:
             ontology: kermit_rdf::lubm::driver::DEFAULT_ONTOLOGY_IRI.to_string(),
             queries: None,
         })
+    }
+
+    /// `kind_name` is `Lubm::KIND` for a LUBM spec: the YAML's `kind`, which
+    /// `bench gen`'s subcommand and `dispatch`'s error messages also use.
+    #[test]
+    fn kind_name_of_a_lubm_spec_is_lubm() {
+        assert_eq!(kind_name(&lubm_spec()), "lubm");
+        assert_eq!(kind_name(&lubm_spec()), <Lubm as BenchmarkKind>::KIND);
     }
 
     /// A LUBM cache whose `meta.json` matches [`lubm_spec`] and was written
