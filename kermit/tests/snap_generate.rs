@@ -31,6 +31,7 @@ mod common;
 use {
     clap::ValueEnum,
     common::{
+        generated::{assert_every_cell_answers_expected, bench_dir},
         snap::{fixture_text, gzip, MINI_COUNTS},
         utils::{catalog_of, join_under_planner, load_parquet_inputs, JoinEntry},
     },
@@ -73,11 +74,12 @@ fn data_lines(text: &str) -> Vec<&str> {
         .collect()
 }
 
-/// A generation of the fixture into `<root>/snap-mini`.
+/// A generation of the fixture into `<root>/kermit/benchmarks/snap-mini`,
+/// where a `bench` command run with `XDG_CACHE_HOME=<root>` finds it.
 struct Generation {
-    /// Keeps the temp dir alive.
-    _root: tempfile::TempDir,
-    /// The output directory (a cache subdirectory in all but location).
+    /// The cache home: a temp dir standing in for `XDG_CACHE_HOME`.
+    root: tempfile::TempDir,
+    /// The benchmark's directory in it.
     dir: PathBuf,
     /// The `.gz` the generator read.
     gz: PathBuf,
@@ -91,7 +93,7 @@ fn generate_mini(queries: Option<&[SnapQuery]>) -> Generation {
     let root = tempfile::tempdir().expect("create temp dir");
     let gz = root.path().join("mini.ungraph.txt.gz");
     fs::write(&gz, gzip(&fixture_text())).expect("write the gzipped fixture");
-    let dir = root.path().join(BENCH_NAME);
+    let dir = bench_dir(root.path(), BENCH_NAME);
     let meta = {
         let generator = SnapGenerator::new(
             Target {
@@ -107,7 +109,7 @@ fn generate_mini(queries: Option<&[SnapQuery]>) -> Generation {
         kermit_generate::run(&generator).expect("the mini SNAP graph must generate")
     };
     Generation {
-        _root: root,
+        root,
         dir,
         gz,
         meta,
@@ -367,4 +369,38 @@ fn a_query_subset_is_emitted_in_the_order_given() {
         ("triangle".to_string(), 36)
     ]);
     assert_eq!(generation.meta.query_count, 2);
+}
+
+/// Rewrites each query's `expected` in the `benchmark.yml` under `dir`.
+fn rewrite_expected(dir: &Path, rewrite: impl Fn(Option<u64>) -> Option<u64>) {
+    let mut bench = emitted_benchmark(dir);
+    for query in &mut bench.queries {
+        query.expected = rewrite(query.expected);
+    }
+    fs::write(
+        dir.join("benchmark.yml"),
+        serde_yaml::to_string(&bench).expect("serialise benchmark.yml"),
+    )
+    .expect("rewrite benchmark.yml");
+}
+
+/// `bench probe` skips verifying a query with no `expected`, so a hook that
+/// let one through would pass without checking anything.
+#[test]
+#[should_panic(expected = "has no `expected`")]
+fn the_hook_refuses_a_query_without_an_expected_count() {
+    let generation = generate_mini(None);
+    rewrite_expected(&generation.dir, |_| None);
+    assert_every_cell_answers_expected(generation.root.path(), BENCH_NAME);
+}
+
+/// A count that differs from `expected` aborts `bench probe`, and the hook
+/// must surface that instead of reading a partial report.
+#[cfg(target_os = "linux")]
+#[test]
+#[should_panic(expected = "verification failed")]
+fn the_hook_fails_on_a_count_that_differs_from_expected() {
+    let generation = generate_mini(None);
+    rewrite_expected(&generation.dir, |expected| expected.map(|count| count + 1));
+    assert_every_cell_answers_expected(generation.root.path(), BENCH_NAME);
 }

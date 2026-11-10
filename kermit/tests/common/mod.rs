@@ -5,6 +5,8 @@
 #[allow(dead_code)]
 pub mod cli;
 #[allow(dead_code)]
+pub mod generated;
+#[allow(dead_code)]
 pub mod job;
 pub mod macros;
 #[allow(dead_code)]
