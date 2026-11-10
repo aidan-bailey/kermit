@@ -1,15 +1,11 @@
 //! End-to-end SNAP check (#96): the committed miniature graph goes through
-//! `kermit_generate::run`, then every query runs on three of
-//! the four (structure, algorithm) cells (the keyed `HashIndex` cell is not
-//! run here) under every optimiser through the real `kermit::db` entry
-//! points, and must return the count the generator
-//! recorded as `expected`.
+//! `kermit_generate::run` into a cache directory, then the shared hook
+//! (`common/generated.rs`) runs `bench probe -i all -a all` over it under every
+//! optimiser, and every query on every cell must return the count the
+//! generator recorded as `expected`.
 //!
-//! It lives in the `kermit` crate for the reason `lubm_mini_oracle.rs` does:
-//! only this crate has both the generator and the join engine, and it needs
-//! nothing of the binary. The cells are `TreeTrie` and `ColumnTrie` under
-//! `LeapfrogTriejoin`, and `HashTrie` under `HashTriejoin`; the shared
-//! `JoinEntry` driver in `common/utils.rs` hosts every family.
+//! It lives in the `kermit` crate because only this crate has both the
+//! generator and the binary the hook runs.
 //!
 //! # The fixture
 //!
@@ -29,25 +25,19 @@
 mod common;
 
 use {
-    clap::ValueEnum,
     common::{
         generated::{assert_every_cell_answers_expected, bench_dir},
         snap::{fixture_text, gzip, MINI_COUNTS},
-        utils::{catalog_of, join_under_planner, load_parquet_inputs, JoinEntry},
     },
-    kermit_algos::{HashTriejoin, JoinQuery, LeapfrogTriejoin, Optimiser, Planner},
     kermit_bench::{
         cache::sha256_hex, discovery::load_benchmark, BenchmarkDefinition, GeneratorSpec,
         SnapGraph, SnapQuery, SnapSpec,
     },
-    kermit_ds::{
-        read_parquet, Cardinality, ColumnTrie, GallopingSeek, HashTrie, Relation, TreeTrie,
-    },
+    kermit_ds::read_parquet,
     kermit_generate::{
         snap::{SnapExtras, SnapGenerator, SnapSource},
         GeneratedMeta,
     },
-    kermit_iters::SipHashStrategy,
     kermit_rdf::generator::Target,
     std::{
         collections::HashSet,
@@ -59,12 +49,6 @@ use {
 /// The benchmark name every generation here uses. `kermit_generate::run`
 /// requires the output directory's last component to equal it.
 const BENCH_NAME: &str = "snap-mini";
-
-// The three cells' relation types. `TreeTrie` and `ColumnTrie` default to
-// `GallopingSeek`; the alias names it so no inference fallback is needed.
-type Tree = TreeTrie<GallopingSeek>;
-type Column = ColumnTrie<GallopingSeek>;
-type Hash = HashTrie<SipHashStrategy>;
 
 /// The data lines of the fixture: everything that is not a `#` comment or
 /// blank.
@@ -135,42 +119,6 @@ fn emitted_counts(bench: &BenchmarkDefinition) -> Vec<(String, u64)> {
             (q.name.clone(), expected)
         })
         .collect()
-}
-
-/// Loads the generated `edge` relation flat into a catalog gathered at what
-/// `planner` reads, joins every query as `R` through `JA` (each builds the
-/// indexes its plan reads), and returns one line per query whose result
-/// count differs from its `expected`. A join that errors panics, naming the
-/// cell.
-fn cell_mismatches<R, JA>(
-    bench: &BenchmarkDefinition, dir: &Path, planner: &Planner, label: &str,
-) -> Vec<String>
-where
-    R: Relation + Cardinality,
-    JA: JoinEntry<R>,
-{
-    let inputs = load_parquet_inputs(dir, bench.relations.iter().map(|r| r.name.as_str()));
-    let catalog = catalog_of(&inputs, planner.required_statistics());
-
-    let mut mismatches = Vec::new();
-    for q in &bench.queries {
-        let want = q.expected.expect("every SNAP query carries expected");
-        let parsed: JoinQuery = q.query.parse().expect("datalog parse failure");
-        let (rows, _) =
-            join_under_planner::<R, JA>(&catalog, parsed, planner).unwrap_or_else(|e| {
-                panic!("[{label}] {} / {}: {e}", std::any::type_name::<R>(), q.name)
-            });
-        let got = rows.len() as u64;
-        if got != want {
-            mismatches.push(format!(
-                "  [{label}] {} / {}: got {got}, expected {want}\n    query: {}",
-                std::any::type_name::<R>(),
-                q.name,
-                q.query
-            ));
-        }
-    }
-    mismatches
 }
 
 /// The committed YAMLs declare what their names say, and validate.
@@ -284,9 +232,11 @@ fn the_emitted_expected_counts_match_an_independent_count() {
 /// Every query returns its `expected` count on every cell, under every
 /// optimiser.
 ///
-/// The plan an optimiser picks changes the join's descent order and so the
-/// columns each index lists first, never the answer; iterating the CLI enum
-/// covers optimisers added later with no edit here.
+/// The hook (`common/generated.rs`) runs `bench probe -i all -a all` over the
+/// generated cache once per optimiser, so a cell or an optimiser added later
+/// reaches this test with no edit here. The plan an optimiser picks changes
+/// the join's descent order and so the columns each index lists first, never
+/// the answer.
 #[test]
 fn every_cell_and_optimiser_returns_the_expected_counts() {
     let generation = generate_mini(None);
@@ -300,31 +250,7 @@ fn every_cell_and_optimiser_returns_the_expected_counts() {
         "a zero expected count would make the comparison vacuous: {:?}",
         emitted_counts(&bench)
     );
-
-    let optimisers = Optimiser::value_variants();
-    let mut mismatches: Vec<String> = Vec::new();
-    for &optimiser in optimisers {
-        let planner = Planner::new(optimiser.instantiate());
-        let label = optimiser.axis_value().to_string();
-        let dir = &generation.dir;
-        mismatches.extend(cell_mismatches::<Tree, LeapfrogTriejoin>(
-            &bench, dir, &planner, &label,
-        ));
-        mismatches.extend(cell_mismatches::<Column, LeapfrogTriejoin>(
-            &bench, dir, &planner, &label,
-        ));
-        mismatches.extend(cell_mismatches::<Hash, HashTriejoin>(
-            &bench, dir, &planner, &label,
-        ));
-    }
-    assert!(
-        mismatches.is_empty(),
-        "SNAP cardinality mismatches ({} across {} queries x {} optimisers x 3 cells):\n{}",
-        mismatches.len(),
-        bench.queries.len(),
-        optimisers.len(),
-        mismatches.join("\n"),
-    );
+    assert_every_cell_answers_expected(generation.root.path(), BENCH_NAME);
 }
 
 /// One input gives one `edge.parquet`, byte for byte. (Bytes are stable only
