@@ -4,9 +4,11 @@
 //! generation are written once.
 //!
 //! A kind is a marker type in its own file (`h2o.rs`: [`H2o`]) implementing
-//! [`BenchmarkKind`] over its `kermit_bench` spec struct. The `GeneratorSpec`
-//! match in `materialize::dispatch`, `materialize::kind_name` and the
-//! `GenSubcommand` variant are the three sites that name the marker.
+//! [`BenchmarkKind`] over its `kermit_bench` spec struct. Three sites name the
+//! marker: `bench::gen::run`, `materialize::dispatch` and
+//! `materialize::kind_name`. The tests' hand-written marker lists
+//! (`kinds_agree_across_yaml_cli_and_dispatch` and
+//! `tool_flags_name_their_environment_variables`) name it too.
 
 use kermit_bench::GeneratorSpec;
 
