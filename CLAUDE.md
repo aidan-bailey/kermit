@@ -325,9 +325,26 @@ the short version:
 
 Deviations from this recipe need explicit justification, per Priorities item 6.
 
-### Adding a new benchmark
+### Adding a static benchmark
 
-Add a YAML file in `benchmarks/`. For static benchmarks: declare `relations` (with download URLs) and Datalog `queries` (see `benchmarks/triangle.yml`). For declarative generators: declare a `generator: { kind: watdiv|lubm|snap|h2o|job, ... }` block (`scale` is per-kind: `watdiv`, `lubm` and `h2o` require it, `h2o` at least 10000000, and `snap` and `job` have none; `job` takes `template: N`) — `bench run <name>` will materialise the data on demand via `kermit-rdf` (`kermit-generate` for `snap`, `h2o` and `job`) (see `benchmarks/README.md` and `kermit/src/materialize.rs::materialize`).
+Add a YAML file in `benchmarks/`: declare `relations` (with download URLs) and Datalog `queries` (see `benchmarks/triangle.yml` and the schema in `benchmarks/README.md`). A benchmark whose relations a generator writes is a generated benchmark, below: its YAML carries a `generator:` block instead of `relations` and `queries`.
+
+### Adding a generated benchmark
+
+A generated benchmark declares a `generator:` block in a `benchmarks/<name>.yml`, and `bench run <name>` materialises its data on demand (`kermit/src/materialize.rs`); `bench gen <kind>` writes the same cache imperatively. Each of the six kinds (`watdiv`, `watdiv-basic`, `lubm`, `snap`, `h2o`, `job`) has one spec struct in `kermit-bench` (`kermit-bench/src/definition.rs`), which is both its YAML block and its `bench gen` flag set, and one `BenchmarkKind` impl in `kermit/src/kinds/` that `bench gen` and `materialize` share (design: `docs/specs/2026-11-10-generated-benchmark-recipe-design.md`). Follow the steps in order; the compiler or a test names a missed site.
+
+0. **Classify.** Relations downloaded or committed: a static benchmark, a YAML file alone. A generator that writes its relations itself: `kermit-generate`. A generator that runs an external RDF tool and partitions its N-Triples: `kermit-rdf`, which never gains a `kermit-ds` dependency.
+1. **Spec.** `<Kind>Spec` in `kermit-bench/src/definition.rs`: a `GeneratorSpec` variant and a `From`, serde defaults, `validate`, clap attributes behind the `clap` feature (the binary enables it; `kermit-bench` must still build without it), value enums deriving `ValueEnum`. Every clap default equals its serde default, and a flag keeps the spelling of its YAML key. Add its committed YAMLs and its omitted-defaults form to `kermit-bench/tests/spec_hashes.rs`, so no spec hash moves.
+2. **Generator.** `kermit-generate/src/<kind>/` implementing `kermit_generate::Generator`, with `pub mod <kind>;` in `lib.rs` and its own dependencies in `kermit-generate/Cargo.toml`; or a `kermit_rdf::generator::Generator` over `process_artifacts`.
+3. **Answer counts.** Every query's `expected` comes from code that shares nothing with the joins: a counting module (SNAP's `counts.rs`), a bitmap (H2O), an independent system (JOB's DuckDB `COUNT(*)`) or a published reference (LUBM(1, 0)). A kind without one says why in its doc (WatDiv).
+4. **Reproducibility.** The output is a pure function of the spec: no dependence on the clock, thread order or hash-map order; random numbers from an in-repo generator (`rand`'s values change between versions); downloads through `kermit_bench::cache::download_verified` with a pinned SHA-256; external queries with a pinned row order (`ORDER BY`); golden digests of a small plan as the pin.
+5. **Kind.** `kermit/src/kinds/<kind>.rs`: a marker type and its `BenchmarkKind` impl (`KIND`, `Spec`, `Tools`, `Ready`, `bench_name`, `preflight`, `generate`; `NoTools` for a kind with no external tool; `preflight` creates and deletes no file), re-exported from `kinds/mod.rs`, then one line each in `GenSubcommand` (the spec, the tools and `GenTarget`, flattened), `bench::gen::run` (`gen::<K>`), `materialize::dispatch` (`regenerate::<K>`), `materialize::kind_name` and `validate_generator`. The compiler and `kinds_agree_across_yaml_cli_and_dispatch` name a missed site.
+6. **YAML.** At least one committed `benchmarks/<name>.yml` with a `generator:` block.
+7. **Tests.** `kermit-generate/tests/<kind>.rs` (what `run` leaves: files, `benchmark.yml`, `meta.json`; golden digests); `kermit/tests/<kind>_generate.rs` (a small fixture generated into `bench_dir(…)`, then `assert_every_cell_answers_expected`, which runs `bench probe -i all -a all` under every optimiser and requires every query verified against its `expected` on every cell); `kermit/tests/cli_<kind>_gen.rs` (`XDG_CACHE_HOME`, `KERMIT_WORKSPACE`, `CRITERION_HOME`, a loopback HTTP server for downloads). A test that needs an external tool skips with a stderr line when it is absent, and the doc's Tests table says so.
+8. **Afterwards.** When the output changes for an unchanged spec, bump `META_SCHEMA_VERSION` and add the kind's floor to `OUTDATED_BEFORE`, so old caches show as `stale` instead of passing as hits.
+9. **Docs.** `docs/benchmarks/<NAME>.md` in the layout `docs/benchmarks/README.md` defines; its index entry and a comparison-matrix column with every row filled; the kind's field table in `benchmarks/README.md`; in CLAUDE.md, a `bench gen <kind>` line in Build Commands, an entry in Benchmark Reference Docs, and the kind lists (the `kermit-generate` architecture entry, the declarative-generator gotcha).
+
+Do **not** change other kinds' generators while adding one (Priorities item 6).
 
 ## Benchmark Reference Docs
 
