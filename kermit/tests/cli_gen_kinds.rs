@@ -173,6 +173,12 @@ impl Sandbox {
         let forced = self.bench_run(tool_variable, &["--force"]);
         let stderr = String::from_utf8_lossy(&forced.stderr).into_owned();
         assert_eq!(forced.status.code(), Some(1), "stderr: {stderr}");
+        assert!(
+            stderr.contains("/nonexistent"),
+            "the {} preflight error should name the path `{tool_variable}` set, or `materialize` \
+             ignored the variable: {stderr}",
+            self.kind
+        );
         for mention in mentions {
             assert!(
                 stderr.contains(mention),
