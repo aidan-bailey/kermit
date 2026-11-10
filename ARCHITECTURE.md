@@ -423,7 +423,7 @@ The benchmark crate is a leaf with no internal kermit dependencies. It defines t
 A benchmark is a single `benchmarks/<name>.yml` file (filename stem must equal the `name:` field). The schema is documented in `benchmarks/README.md`. Two flavours:
 
 - **Static** — declares `relations:` (each with a download URL or committed path, optionally pinned by a `sha256` digest) and `queries:` (Datalog strings, optionally with an `expected` result cardinality for `bench run --verify`). See `benchmarks/triangle.yml`.
-- **Generator-driven** — declares a `generator: { kind: watdiv|lubm|snap|h2o|job, ... }` block instead (`scale: N` is required by `watdiv`, `lubm` and `h2o`; `snap` has none, and `job` takes `template: N` instead). The relations and queries are produced on demand by a `kermit-rdf` pipeline (`watdiv`, `lubm`) or a `kermit-generate` generator (`snap`, `h2o`, `job`).
+- **Generator-driven** — declares a `generator: { kind: watdiv|watdiv-basic|lubm|snap|h2o|job, ... }` block instead (`scale: N` is required by `watdiv`, `watdiv-basic`, `lubm` and `h2o`; `snap` has none, and `job` takes `template: N` instead). The relations and queries are produced on demand by a `kermit-rdf` pipeline (`watdiv`, `watdiv-basic`, `lubm`) or a `kermit-generate` generator (`snap`, `h2o`, `job`).
 
 The two are mutually exclusive; `BenchmarkDefinition::validate` enforces the XOR plus structural invariants (non-empty name, unique relation/query names, portable filename characters, generator-specific bounds).
 
