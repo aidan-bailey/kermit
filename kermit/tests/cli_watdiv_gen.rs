@@ -90,3 +90,33 @@ fn watdiv_gen_sf1_smoke_test() {
     assert!(bench_dir.join("meta.json").exists());
     assert!(bench_dir.join("dict.parquet").exists());
 }
+
+/// `KERMIT_NO_BWRAP` is a boolean (clap's `FalseyValueParser`), so `0` and `1`
+/// both parse: the run gets past clap to `preflight`, which rejects the
+/// missing binary, and exits 1. Needs neither bwrap nor the binary.
+#[test]
+fn no_bwrap_variable_is_a_boolean_not_a_usage_error() {
+    for value in ["1", "0"] {
+        let out = tempfile::tempdir().unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_kermit"))
+            .env("RUST_BACKTRACE", "0")
+            .env("KERMIT_NO_BWRAP", value)
+            .env_remove("KERMIT_WATDIV_BIN")
+            .args(["bench", "gen", "watdiv", "--scale", "1", "--tag", "x"])
+            .args(["--watdiv-bin", "/nonexistent"])
+            .arg("--output-dir")
+            .arg(out.path())
+            .output()
+            .expect("failed to run kermit");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "KERMIT_NO_BWRAP={value}: {stderr}"
+        );
+        assert!(
+            stderr.contains("watdiv binary not found"),
+            "KERMIT_NO_BWRAP={value} should reach preflight, not clap: {stderr}"
+        );
+    }
+}
