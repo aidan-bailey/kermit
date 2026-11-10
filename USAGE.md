@@ -440,7 +440,7 @@ before anything is written to the cache. `bench run` never hashes relation files
 
 Drives the vendored `watdiv` binary to synthesize a new RDF dataset + stress
 queries, dropped into the cache so subsequent `bench run` invocations pick it
-up. The generated benchmark is named `watdiv-stress-<scale>-<tag>`; `--tag`
+up. The generated benchmark is named `watdiv-stress-<scale>-<tag>`; a `--tag`
 that makes the name of a workspace benchmark under `benchmarks/` is refused.
 
 ```sh
