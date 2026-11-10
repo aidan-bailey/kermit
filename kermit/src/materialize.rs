@@ -28,10 +28,9 @@ use {
     crate::kinds::{tools_from_env, BenchmarkKind, H2o},
     anyhow::Context,
     kermit_bench::{
-        BenchError, BenchmarkDefinition, GeneratorSpec, JobSpec, LubmSpec, WatdivBasicSpec,
-        WatdivSpec, WatdivStressSpec,
+        BenchError, BenchmarkDefinition, GeneratorSpec, LubmSpec, WatdivBasicSpec, WatdivSpec,
+        WatdivStressSpec,
     },
-    kermit_generate::job::{duckdb::Duckdb, raw, JobGenerator},
     kermit_rdf::generator::{MetaHeader, Target},
     std::{
         fs,
@@ -335,11 +334,8 @@ fn dispatch(
         | GeneratorSpec::H2o(spec) => {
             regenerate::<H2o>(spec, clear, bench_name, out_dir, spec_hash)
         },
-        | GeneratorSpec::Job(JobSpec {
-            template,
-        }) => {
-            clear()?;
-            run_job(*template, bench_name, out_dir, spec_hash)
+        | GeneratorSpec::Job(spec) => {
+            regenerate::<crate::kinds::Job>(spec, clear, bench_name, out_dir, spec_hash)
         },
     }
 }
@@ -383,7 +379,7 @@ pub(crate) fn kind_name(spec: &GeneratorSpec) -> &'static str {
         | GeneratorSpec::H2o(_) => H2o::KIND,
         | GeneratorSpec::Job {
             ..
-        } => "job",
+        } => crate::kinds::Job::KIND,
     }
 }
 
@@ -509,34 +505,12 @@ fn run_lubm(
     Ok(())
 }
 
-/// Generates one JOB template (`kind: job`) into `out_dir` through the shared
-/// layer. DuckDB and the IMDb raw cache are found here, on a cache miss, so a
-/// cache hit needs neither. On first use `raw::ensure` downloads the ~1.26 GB
-/// IMDb dump (and the pinned queries) and builds the cache.
-fn run_job(template: u8, bench_name: &str, out_dir: &Path, spec_hash: &str) -> anyhow::Result<()> {
-    let duckdb = Duckdb::locate()?;
-    let cache = raw::ensure(&duckdb, &raw::default_raw_dir()?)?;
-    let generator = JobGenerator {
-        template,
-        raw: &cache,
-        duckdb: &duckdb,
-        target: Target {
-            out_dir,
-            bench_name,
-            tag: bench_name,
-            spec_hash: Some(spec_hash),
-        },
-    };
-    kermit_generate::run(&generator)?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use {
         super::*,
         crate::kinds::testing::{self, Probe},
-        kermit_bench::{H2oOrder, H2oSpec, QueryDefinition, RelationSource},
+        kermit_bench::{H2oOrder, H2oSpec, JobSpec, QueryDefinition, RelationSource},
     };
 
     fn static_def() -> BenchmarkDefinition {

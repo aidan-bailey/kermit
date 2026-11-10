@@ -203,6 +203,9 @@ pub(crate) enum GenSubcommand {
         spec: kermit_bench::JobSpec,
 
         #[command(flatten)]
+        tools: NoTools,
+
+        #[command(flatten)]
         target: GenTarget,
     },
 }
@@ -266,8 +269,9 @@ pub(crate) fn run(subcommand: GenSubcommand) -> anyhow::Result<()> {
 
         | GenSubcommand::Job {
             spec,
+            tools,
             target,
-        } => run_gen_job(spec, target),
+        } => gen::<crate::kinds::Job>(spec, tools, target),
     }
 }
 
@@ -449,60 +453,6 @@ fn run_gen_lubm(
         meta.triple_count_pre_entailment,
         meta.triple_count_post_entailment,
         meta.derived_triple_count,
-        meta.relation_count,
-        meta.query_count
-    );
-    Ok(())
-}
-
-/// Handler for `bench gen job`: generate one JOB template into
-/// `job-{template}-{tag}` through `kermit-generate`, with no spec hash (like
-/// `bench gen lubm`). The range and the benchmark's name are checked first and
-/// DuckDB is located before the output directory is made, so a bad template,
-/// a bad tag or a host without DuckDB leaves nothing behind. A raw cache that
-/// is then refused or fails to build still leaves the empty `job-N-<tag>`
-/// output directory `GenTarget::prepare` made, as SNAP's download inside
-/// `generate` does; discovery ignores a directory without `meta.json`.
-fn run_gen_job(spec: kermit_bench::JobSpec, target: GenTarget) -> anyhow::Result<()> {
-    use kermit_generate::job::{duckdb::Duckdb, raw, JobGenerator, TEMPLATES};
-
-    let template = spec.template;
-    anyhow::ensure!(
-        TEMPLATES.contains(&template),
-        "--template {template} is not a JOB template: the benchmark has templates {}..={}",
-        TEMPLATES.start(),
-        TEMPLATES.end()
-    );
-    let bench_name = format!("job-{template}-{}", target.tag);
-    // The name is checked here, as `gen` does, because `run` would
-    // check it only after the raw cache and every filter had been built.
-    BenchmarkDefinition {
-        name: bench_name.clone(),
-        description: String::new(),
-        relations: vec![],
-        queries: vec![],
-        generator: Some(spec.into()),
-    }
-    .validate()?;
-    let duckdb = Duckdb::locate()?;
-    target.refuse_workspace_name(&bench_name)?;
-    let out_dir = target.prepare("job", &bench_name)?;
-    let cache = raw::ensure(&duckdb, &raw::default_raw_dir()?)?;
-    let generator = JobGenerator {
-        template,
-        raw: &cache,
-        duckdb: &duckdb,
-        target: kermit_rdf::generator::Target {
-            out_dir: &out_dir,
-            bench_name: &bench_name,
-            tag: &target.tag,
-            spec_hash: None,
-        },
-    };
-    let meta = kermit_generate::run(&generator)?;
-    eprintln!(
-        "[gen job] wrote {} (relations={}, queries={})",
-        out_dir.display(),
         meta.relation_count,
         meta.query_count
     );
