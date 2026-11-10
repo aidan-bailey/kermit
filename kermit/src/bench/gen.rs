@@ -11,7 +11,7 @@
 use {
     crate::{
         kinds::{BenchmarkKind, H2o, NoTools},
-        materialize::{vendored_lubm_jar, vendored_watdiv_root, workspace_root},
+        materialize::{vendored_watdiv_root, workspace_root},
     },
     clap::Subcommand,
     kermit_bench::BenchmarkDefinition,
@@ -126,51 +126,12 @@ pub(crate) enum GenSubcommand {
 
     /// Generate a fresh LUBM benchmark on the fly
     Lubm {
-        /// Number of universities to generate (`-u`); must be >= 1
-        #[arg(
-            long,
-            value_name = "N",
-            required = true,
-            value_parser = clap::value_parser!(u32).range(1..)
-        )]
-        scale: u32,
-
-        /// Tag appended to the benchmark name; pick a value that won't
-        /// collide with committed snapshot names
-        #[arg(long, value_name = "STRING", required = true)]
-        tag: String,
-
-        /// RNG seed (`-s`). Default 0 matches LUBM-UBA's documented default
-        #[arg(long, value_name = "N", default_value = "0")]
-        seed: u32,
-
-        /// Starting university index (`-i`)
-        #[arg(long, value_name = "N", default_value = "0")]
-        start_index: u32,
-
-        /// Worker thread count (`-t`). Default 1 for reproducibility.
-        #[arg(long, value_name = "N", default_value = "1")]
-        threads: u32,
-
-        /// Override the LUBM-UBA jar path (default: vendored)
-        #[arg(long, value_name = "PATH", env = "KERMIT_LUBM_JAR")]
-        lubm_jar: Option<PathBuf>,
-
-        /// Ontology IRI used as the base URL for generated entity IRIs.
-        /// Defaults to the canonical Univ-Bench TBox URL — override only if
-        /// you've mirrored the ontology elsewhere.
-        #[arg(
-            long,
-            value_name = "URL",
-            default_value = "http://www.lehigh.edu/~zhp2/2004/0401/univ-bench.owl"
-        )]
-        ontology: String,
-
-        /// Override the cache dir parent (default: ~/.cache/kermit/benchmarks).
-        /// NOTE: benchmarks generated outside the default cache are NOT
-        /// auto-discovered by `bench list/fetch/run`; mainly useful for tests.
-        #[arg(long, value_name = "PATH")]
-        output_dir: Option<PathBuf>,
+        #[command(flatten)]
+        spec: kermit_bench::LubmSpec,
+        #[command(flatten)]
+        tools: crate::kinds::LubmTools,
+        #[command(flatten)]
+        target: GenTarget,
     },
 
     /// Generate a SNAP community-graph benchmark (#96)
@@ -236,24 +197,10 @@ pub(crate) fn run(subcommand: GenSubcommand) -> anyhow::Result<()> {
         ),
 
         | GenSubcommand::Lubm {
-            scale,
-            tag,
-            seed,
-            start_index,
-            threads,
-            lubm_jar,
-            ontology,
-            output_dir,
-        } => run_gen_lubm(
-            scale,
-            tag,
-            seed,
-            start_index,
-            threads,
-            lubm_jar,
-            ontology,
-            output_dir,
-        ),
+            spec,
+            tools,
+            target,
+        } => gen::<crate::kinds::Lubm>(spec, tools, target),
 
         | GenSubcommand::Snap {
             spec,
@@ -371,88 +318,6 @@ fn run_gen_watdiv(
         "[gen watdiv] wrote {} (triples={}, relations={}, queries={})",
         out_dir.display(),
         meta.triple_count,
-        meta.relation_count,
-        meta.query_count
-    );
-    Ok(())
-}
-
-/// Handler for `bench gen lubm`: materialise a fresh LUBM benchmark on the
-/// fly via the `kermit-rdf` LUBM pipeline.
-#[allow(clippy::too_many_arguments)]
-fn run_gen_lubm(
-    scale: u32, tag: String, seed: u32, start_index: u32, threads: u32, lubm_jar: Option<PathBuf>,
-    ontology: String, output_dir: Option<PathBuf>,
-) -> anyhow::Result<()> {
-    let bench_name = format!("lubm-{scale}-{tag}");
-    let workspace = workspace_root();
-    let workspace_names = kermit_bench::discovery::list_benchmarks(&workspace)
-        .map_err(|e| anyhow::anyhow!("failed to enumerate workspace benchmarks: {e}"))?;
-    if workspace_names.iter().any(|n| n == &bench_name) {
-        anyhow::bail!(
-            "--tag {tag:?} produces bench name {bench_name:?} which already exists in the \
-             workspace; pick a different tag"
-        );
-    }
-    let jar = lubm_jar.unwrap_or_else(vendored_lubm_jar);
-    if !jar.exists() {
-        anyhow::bail!(
-            "LUBM-UBA jar not found at {jar:?}; build with `mvn package` in lubm-uba-rs and copy \
-             to kermit-rdf/vendor/lubm-uba/, or override with --lubm-jar / KERMIT_LUBM_JAR"
-        );
-    }
-    let default_cache = kermit_bench::cache::base_cache_dir()
-        .map_err(|e| anyhow::anyhow!("no cache directory available: {e}"))?;
-    let cache_parent = output_dir.unwrap_or_else(|| default_cache.clone());
-    if cache_parent != default_cache {
-        eprintln!(
-            "[gen lubm] note: --output-dir is set to {}; the generated benchmark will NOT be \
-             auto-discovered by `bench list/fetch/run` (those scan {})",
-            cache_parent.display(),
-            default_cache.display()
-        );
-    }
-    let out_dir = cache_parent.join(&bench_name);
-    if out_dir.exists()
-        && std::fs::read_dir(&out_dir)
-            .map(|mut d| d.next().is_some())
-            .unwrap_or(false)
-    {
-        eprintln!(
-            "[gen lubm] note: {} is non-empty; existing files will be overwritten",
-            out_dir.display()
-        );
-    }
-    std::fs::create_dir_all(&out_dir)?;
-
-    // Reference cardinalities are only attached for LUBM(1, 0).
-    let queries = kermit_rdf::lubm::queries::lubm_query_specs(
-        kermit_rdf::lubm::queries::lubm_reference_applies(scale, seed, start_index),
-    );
-
-    let inputs = kermit_rdf::lubm::pipeline::LubmPipelineInputs {
-        driver: kermit_rdf::lubm::driver::LubmDriverInputs {
-            jar_path: &jar,
-            scale,
-            seed,
-            start_index,
-            threads,
-            ontology_iri: &ontology,
-        },
-        out_dir: &out_dir,
-        bench_name: &bench_name,
-        tag: &tag,
-        queries: &queries,
-        spec_hash: None,
-    };
-    let meta = kermit_rdf::lubm::pipeline::run_lubm_pipeline(&inputs)
-        .map_err(|e| anyhow::anyhow!("gen lubm pipeline failed: {e}"))?;
-    eprintln!(
-        "[gen lubm] wrote {} (pre={}, post={}, derived={}, relations={}, queries={})",
-        out_dir.display(),
-        meta.triple_count_pre_entailment,
-        meta.triple_count_post_entailment,
-        meta.derived_triple_count,
         meta.relation_count,
         meta.query_count
     );
@@ -612,10 +477,10 @@ mod tests {
             | GenSubcommand::Job {
                 spec, ..
             } => spec.into(),
-            | GenSubcommand::Watdiv {
-                ..
-            }
             | GenSubcommand::Lubm {
+                spec, ..
+            } => spec.into(),
+            | GenSubcommand::Watdiv {
                 ..
             } => {
                 panic!("`bench gen {args:?}` does not carry a spec yet")
@@ -666,6 +531,10 @@ mod tests {
             (
                 vec!["job", "--template", "6", "--tag", "t"],
                 "kind: job\ntemplate: 6\n".to_string(),
+            ),
+            (
+                vec!["lubm", "--scale", "1", "--tag", "t"],
+                "kind: lubm\nscale: 1\n".to_string(),
             ),
         ];
         for (args, yaml) in &cases {
@@ -792,5 +661,128 @@ mod tests {
             "{err}"
         );
         target.refuse_workspace_name("h2o-10000000-dev").unwrap();
+    }
+
+    fn parse_lubm(extra: &[&str]) -> Result<Cli, clap::Error> {
+        let mut argv = vec!["kermit", "bench", "gen", "lubm"];
+        argv.extend_from_slice(extra);
+        Cli::try_parse_from(argv)
+    }
+
+    fn gen_subcommand(cli: Cli) -> GenSubcommand {
+        let Commands::Bench {
+            subcommand: BenchSubcommand::Gen {
+                subcommand,
+            },
+            ..
+        } = cli.command
+        else {
+            panic!("not a `bench gen` command");
+        };
+        subcommand
+    }
+
+    fn lubm_parts(cli: Cli) -> (kermit_bench::LubmSpec, crate::kinds::LubmTools, GenTarget) {
+        let GenSubcommand::Lubm {
+            spec,
+            tools,
+            target,
+        } = gen_subcommand(cli)
+        else {
+            panic!("not a `bench gen lubm` command");
+        };
+        (spec, tools, target)
+    }
+
+    /// `--scale` and `--tag` are required and `--scale` is floored at 1;
+    /// `--seed`, `--threads`, `--start-index`, `--ontology` and `--queries`
+    /// default to the YAML's defaults; `--queries` splits on commas; the tool
+    /// flag and the output directory land in `tools` and `target`.
+    #[test]
+    fn lubm_flags_default_and_require_as_documented() {
+        let (spec, _, target) = lubm_parts(parse_lubm(&["--scale", "1", "--tag", "t"]).unwrap());
+        assert_eq!(spec, kermit_bench::LubmSpec {
+            scale: 1,
+            seed: 0,
+            threads: 1,
+            start_index: 0,
+            ontology: kermit_bench::DEFAULT_LUBM_ONTOLOGY.to_string(),
+            queries: None,
+        });
+        assert_eq!(target.tag, "t");
+        assert!(target.output_dir.is_none());
+
+        let (spec, tools, target) = lubm_parts(
+            parse_lubm(&[
+                "--scale",
+                "3",
+                "--tag",
+                "t",
+                "--seed",
+                "7",
+                "--threads",
+                "4",
+                "--start-index",
+                "2",
+                "--ontology",
+                "http://example.com/onto",
+                "--queries",
+                "q1,q14",
+                "--lubm-jar",
+                "/x/lubm-uba.jar",
+                "--output-dir",
+                "/y",
+            ])
+            .unwrap(),
+        );
+        assert_eq!(
+            (spec.scale, spec.seed, spec.threads, spec.start_index),
+            (3, 7, 4, 2)
+        );
+        assert_eq!(spec.ontology, "http://example.com/onto");
+        assert_eq!(
+            spec.queries,
+            Some(vec!["q1".to_string(), "q14".to_string()])
+        );
+        assert_eq!(tools.lubm_jar, Some(PathBuf::from("/x/lubm-uba.jar")));
+        assert_eq!(target.output_dir, Some(PathBuf::from("/y")));
+
+        let rejected: &[&[&str]] = &[
+            // no scale, no tag, a zero scale
+            &["--tag", "t"],
+            &["--scale", "1"],
+            &["--scale", "0", "--tag", "t"],
+        ];
+        for args in rejected {
+            assert!(parse_lubm(args).is_err(), "{args:?} should be rejected");
+        }
+    }
+
+    /// A missing jar fails in `preflight`, before `GenTarget::prepare` creates
+    /// the benchmark directory.
+    #[test]
+    fn a_missing_lubm_jar_fails_before_any_directory_is_made() {
+        let out = tempfile::tempdir().unwrap();
+        let cli = parse_lubm(&[
+            "--scale",
+            "1",
+            "--tag",
+            "zz-no-jar",
+            "--lubm-jar",
+            "/nonexistent/lubm-uba.jar",
+            "--output-dir",
+            out.path().to_str().unwrap(),
+        ])
+        .unwrap();
+        let message = run(gen_subcommand(cli)).unwrap_err().to_string();
+        assert!(
+            message.contains("--lubm-jar / KERMIT_LUBM_JAR"),
+            "{message}"
+        );
+        assert_eq!(
+            std::fs::read_dir(out.path()).unwrap().count(),
+            0,
+            "no directory may exist before the jar is found"
+        );
     }
 }
