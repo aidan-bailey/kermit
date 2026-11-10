@@ -24,12 +24,13 @@
 //! the same way, with [`BenchError::OutdatedCache`].
 
 use {
+    crate::kinds::{tools_from_env, BenchmarkKind, H2o},
+    anyhow::Context,
     kermit_bench::{
-        BenchError, BenchmarkDefinition, GeneratorSpec, H2oOrder, H2oSpec, JobSpec, LubmSpec,
-        SnapGraph, SnapQuery, SnapSpec, WatdivBasicSpec, WatdivSpec, WatdivStressSpec,
+        BenchError, BenchmarkDefinition, GeneratorSpec, JobSpec, LubmSpec, SnapGraph, SnapQuery,
+        SnapSpec, WatdivBasicSpec, WatdivSpec, WatdivStressSpec,
     },
     kermit_generate::{
-        h2o::{H2oGenerator, KeyPlan},
         job::{duckdb::Duckdb, raw, JobGenerator},
         snap::{SnapGenerator, SnapSource},
     },
@@ -209,7 +210,7 @@ pub fn materialize(
     let yml_path = cache_subdir.join("benchmark.yml");
     let expected_hash = spec.spec_hash();
 
-    match classify_cache(&meta_path, &expected_hash)? {
+    let remove_first = match classify_cache(&meta_path, &expected_hash)? {
         | CacheState::Hit => return load_cached_yaml(&yml_path),
         | CacheState::Drift(actual) if !force => {
             return Err(BenchError::SpecDrift {
@@ -226,13 +227,25 @@ pub fn materialize(
                 hint: REGENERATE_HINT.to_string(),
             });
         },
-        | CacheState::Drift(_) | CacheState::Outdated(_) => fs::remove_dir_all(&cache_subdir)?,
-        | CacheState::Miss => {},
-    }
+        | CacheState::Drift(_) | CacheState::Outdated(_) => true,
+        | CacheState::Miss => false,
+    };
 
-    fs::create_dir_all(&cache_subdir)?;
-    dispatch(spec, &def.name, &cache_subdir, &expected_hash)
-        .map_err(|e| generator_failed(&def.name, &e))?;
+    // The drifted or outdated cache is removed by `clear`, which every kind
+    // calls only after its `preflight` has passed, so a host that cannot run
+    // the generator (no jar, no binary) keeps the cache it had.
+    let clear = || -> std::io::Result<()> {
+        if remove_first && cache_subdir.exists() {
+            fs::remove_dir_all(&cache_subdir)?;
+        }
+        fs::create_dir_all(&cache_subdir)
+    };
+    dispatch(spec, &clear, &def.name, &cache_subdir, &expected_hash).map_err(|e| {
+        generator_failed(
+            &def.name,
+            &e.context(format!("the {} generator", kind_name(spec))),
+        )
+    })?;
     load_cached_yaml(&yml_path)
 }
 
@@ -272,20 +285,30 @@ fn read_meta_header(meta_path: &Path) -> Result<MetaHeader, BenchError> {
     })
 }
 
-/// Routes a `GeneratorSpec` to the appropriate `kermit-rdf` pipeline or
-/// `kermit-generate` generator, passing `spec_hash` through so it lands in the
-/// produced `meta.json`.
+/// Routes a `GeneratorSpec` to its kind, passing `spec_hash` through so it
+/// lands in the produced `meta.json`. `clear` removes a drifted or outdated
+/// cache when `materialize` decided to regenerate one (if it exists), then
+/// creates `out_dir`; a kind on the kind layer calls it after its
+/// `preflight`, an arm not yet moved calls it first and then its old
+/// `run_<kind>`.
 fn dispatch(
-    spec: &GeneratorSpec, bench_name: &str, out_dir: &Path, spec_hash: &str,
+    spec: &GeneratorSpec, clear: &dyn Fn() -> std::io::Result<()>, bench_name: &str,
+    out_dir: &Path, spec_hash: &str,
 ) -> anyhow::Result<()> {
     match spec {
         | GeneratorSpec::Watdiv(WatdivSpec {
             scale,
             stress,
-        }) => run_watdiv(*scale, stress, bench_name, out_dir, spec_hash),
+        }) => {
+            clear()?;
+            run_watdiv(*scale, stress, bench_name, out_dir, spec_hash)
+        },
         | GeneratorSpec::WatdivBasic(WatdivBasicSpec {
             scale,
-        }) => run_watdiv_basic(*scale, bench_name, out_dir, spec_hash),
+        }) => {
+            clear()?;
+            run_watdiv_basic(*scale, bench_name, out_dir, spec_hash)
+        },
         | GeneratorSpec::Lubm(LubmSpec {
             scale,
             seed,
@@ -293,39 +316,89 @@ fn dispatch(
             start_index,
             ontology,
             queries,
-        }) => run_lubm(
-            *scale,
-            *seed,
-            *threads,
-            *start_index,
-            ontology,
-            queries.as_deref(),
-            bench_name,
-            out_dir,
-            spec_hash,
-        ),
+        }) => {
+            clear()?;
+            run_lubm(
+                *scale,
+                *seed,
+                *threads,
+                *start_index,
+                ontology,
+                queries.as_deref(),
+                bench_name,
+                out_dir,
+                spec_hash,
+            )
+        },
         | GeneratorSpec::Snap(SnapSpec {
             graph,
             url,
             sha256,
             queries,
-        }) => run_snap(
-            *graph,
-            url.as_deref(),
-            sha256.as_deref(),
-            queries.as_deref(),
-            bench_name,
-            out_dir,
-            spec_hash,
-        ),
-        | GeneratorSpec::H2o(H2oSpec {
-            scale,
-            seed,
-            order,
-        }) => run_h2o(*scale, *seed, *order, bench_name, out_dir, spec_hash),
+        }) => {
+            clear()?;
+            run_snap(
+                *graph,
+                url.as_deref(),
+                sha256.as_deref(),
+                queries.as_deref(),
+                bench_name,
+                out_dir,
+                spec_hash,
+            )
+        },
+        | GeneratorSpec::H2o(spec) => {
+            regenerate::<H2o>(spec, clear, bench_name, out_dir, spec_hash)
+        },
         | GeneratorSpec::Job(JobSpec {
             template,
-        }) => run_job(*template, bench_name, out_dir, spec_hash),
+        }) => {
+            clear()?;
+            run_job(*template, bench_name, out_dir, spec_hash)
+        },
+    }
+}
+
+/// Regenerates one kind's cache into `out_dir` for a workspace YAML's spec:
+/// reads the kind's tools from the environment, runs its `preflight`, then
+/// `clear` (which removes a drifted or outdated cache and creates `out_dir`),
+/// then generates with the spec hash and the benchmark's name as the tag. A
+/// preflight failure leaves whatever cache there was.
+fn regenerate<K: BenchmarkKind>(
+    spec: &K::Spec, clear: &dyn Fn() -> std::io::Result<()>, bench_name: &str, out_dir: &Path,
+    spec_hash: &str,
+) -> anyhow::Result<()> {
+    let ready = K::preflight(spec, tools_from_env::<K::Tools>()?)?;
+    clear().context("failed to prepare the cache directory")?;
+    K::generate(spec, &ready, Target {
+        out_dir,
+        bench_name,
+        tag: bench_name,
+        spec_hash: Some(spec_hash),
+    })?;
+    Ok(())
+}
+
+/// The YAML `kind` of a spec: the `KIND` of the kind that generates it. Every
+/// arm is named, so a new `GeneratorSpec` variant fails to compile here.
+pub(crate) fn kind_name(spec: &GeneratorSpec) -> &'static str {
+    match spec {
+        | GeneratorSpec::Watdiv {
+            ..
+        } => "watdiv",
+        | GeneratorSpec::WatdivBasic {
+            ..
+        } => "watdiv-basic",
+        | GeneratorSpec::Lubm {
+            ..
+        } => "lubm",
+        | GeneratorSpec::Snap {
+            ..
+        } => "snap",
+        | GeneratorSpec::H2o(_) => H2o::KIND,
+        | GeneratorSpec::Job {
+            ..
+        } => "job",
     }
 }
 
@@ -478,22 +551,6 @@ fn run_snap(
     Ok(())
 }
 
-/// Runs the H2O generator for a `kind: h2o` spec into `out_dir`, passing
-/// `spec_hash` through so it lands in the produced `meta.json`.
-fn run_h2o(
-    scale: u32, seed: u32, order: H2oOrder, bench_name: &str, out_dir: &Path, spec_hash: &str,
-) -> anyhow::Result<()> {
-    let plan = KeyPlan::for_scale(scale)?;
-    let target = Target {
-        out_dir,
-        bench_name,
-        tag: bench_name,
-        spec_hash: Some(spec_hash),
-    };
-    kermit_generate::run(&H2oGenerator::new(target, plan, seed, order))?;
-    Ok(())
-}
-
 /// Generates one JOB template (`kind: job`) into `out_dir` through the shared
 /// layer. DuckDB and the IMDb raw cache are found here, on a cache miss, so a
 /// cache hit needs neither. On first use `raw::ensure` downloads the ~1.26 GB
@@ -520,7 +577,8 @@ fn run_job(template: u8, bench_name: &str, out_dir: &Path, spec_hash: &str) -> a
 mod tests {
     use {
         super::*,
-        kermit_bench::{QueryDefinition, RelationSource},
+        crate::kinds::testing::{self, Probe},
+        kermit_bench::{H2oOrder, H2oSpec, QueryDefinition, RelationSource},
     };
 
     fn static_def() -> BenchmarkDefinition {
@@ -1062,5 +1120,109 @@ queries:
         assert_eq!(meta["spec_hash"], forced_spec.spec_hash());
         assert_eq!(meta["seed"], 109);
         assert_eq!(meta["order"], "sorted");
+    }
+
+    /// `regenerate` reads the kind's tools, runs `preflight`, then `clear`,
+    /// then `generate`, in that order, and hands `generate` a target that
+    /// carries the spec hash and takes the benchmark's name as its tag.
+    #[test]
+    fn regenerate_runs_preflight_then_clear_then_generate() {
+        testing::reset();
+        let dir = tempfile::tempdir().unwrap();
+        regenerate::<Probe>(
+            &testing::spec(),
+            &|| {
+                testing::record("clear");
+                Ok(())
+            },
+            "probe-bench",
+            dir.path(),
+            "deadbeef",
+        )
+        .unwrap();
+        assert_eq!(testing::take_log(), [
+            "preflight",
+            "clear",
+            "generate tag=probe-bench spec_hash=Some(\"deadbeef\") dir_exists=true"
+        ]);
+    }
+
+    /// A failing `preflight` stops `regenerate` before `clear`: Decision 9,
+    /// a missing tool must not cost a drifted cache.
+    #[test]
+    fn regenerate_does_not_clear_when_preflight_fails() {
+        testing::reset();
+        testing::fail_preflight();
+        let dir = tempfile::tempdir().unwrap();
+        let err = regenerate::<Probe>(
+            &testing::spec(),
+            &|| {
+                testing::record("clear");
+                Ok(())
+            },
+            "probe-bench",
+            dir.path(),
+            "deadbeef",
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("probe preflight failed"),
+            "{err:#}"
+        );
+        assert_eq!(testing::take_log(), ["preflight"]);
+    }
+
+    /// Decision 9 through `materialize`: `--force` over a drifted cache whose
+    /// kind fails its preflight (an H2O scale of 999,999 has a `small` of no
+    /// keys, which `materialize` does not validate) leaves the cache as it
+    /// was and reports a generator failure naming the kind.
+    #[test]
+    fn force_over_a_drifted_cache_keeps_it_when_preflight_fails() {
+        let root = tempfile::tempdir().unwrap();
+        let subdir = root.path().join("h2o-cache");
+        write_meta_and_yaml(&subdir, Some("stale"));
+        let marker = subdir.join("planted.marker");
+        fs::write(&marker, "planted").unwrap();
+        let meta_bytes = fs::read(subdir.join("meta.json")).unwrap();
+        let def = BenchmarkDefinition {
+            name: "h2o-cache".to_string(),
+            description: "x".to_string(),
+            relations: vec![],
+            queries: vec![],
+            generator: Some(
+                H2oSpec {
+                    scale: 999_999,
+                    seed: 108,
+                    order: H2oOrder::Shuffled,
+                }
+                .into(),
+            ),
+        };
+        match materialize(def, root.path(), true).unwrap_err() {
+            | BenchError::Invalid {
+                name,
+                reason,
+            } => {
+                assert_eq!(name, "h2o-cache");
+                assert!(
+                    reason.starts_with("generator pipeline failed: the h2o generator: "),
+                    "{reason}"
+                );
+                assert!(reason.contains("small = 0"), "{reason}");
+            },
+            | other => panic!("expected Invalid, got {other:?}"),
+        }
+        assert!(
+            marker.exists(),
+            "a failed preflight must not delete the cache"
+        );
+        assert_eq!(fs::read(subdir.join("meta.json")).unwrap(), meta_bytes);
+    }
+
+    /// `kind_name` is each arm's `KIND`.
+    #[test]
+    fn kind_name_is_the_kinds_name() {
+        let spec: GeneratorSpec = testing::spec().into();
+        assert_eq!(kind_name(&spec), H2o::KIND);
     }
 }

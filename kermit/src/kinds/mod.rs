@@ -41,6 +41,16 @@ pub(crate) trait BenchmarkKind {
 #[derive(clap::Args, Debug, Clone, Copy, Default)]
 pub(crate) struct NoTools {}
 
+/// Reads a kind's tools from nothing but the environment: parses `T` from an
+/// empty argument list through the same clap definition `bench gen` flattens
+/// into its subcommand, so every field takes its `env` fallback or its
+/// default. `materialize` has no flags, and this gives it the semantics
+/// `bench gen` has.
+pub(crate) fn tools_from_env<T: clap::Args + clap::FromArgMatches>() -> anyhow::Result<T> {
+    let matches = T::augment_args(clap::Command::new("kermit")).try_get_matches_from(["kermit"])?;
+    Ok(T::from_arg_matches(&matches)?)
+}
+
 /// A test-only kind that records the order its steps run in, so a driver's
 /// ordering is checked rather than assumed. It reuses H2O's spec; its
 /// `preflight` can be made to fail, and nothing it does touches the disk.
@@ -114,5 +124,31 @@ pub(crate) mod testing {
             ));
             Ok("probe".to_string())
         }
+    }
+}
+
+#[cfg(test)]
+mod env_tests {
+    use {super::*, std::path::PathBuf};
+
+    /// A tool set of one environment-backed flag and one plain flag, each
+    /// with an environment variable nothing sets.
+    #[derive(clap::Args, Debug)]
+    struct Sample {
+        #[arg(long, value_name = "PATH", env = "KERMIT_KINDS_TEST_NEVER_SET")]
+        path: Option<PathBuf>,
+        #[arg(long)]
+        flag: bool,
+    }
+
+    /// An empty argument list gives every field its default, and `NoTools`
+    /// parses too: this is the semantics both `bench gen` and `materialize`
+    /// share for a kind's tools.
+    #[test]
+    fn tools_from_env_gives_the_defaults() {
+        let sample = tools_from_env::<Sample>().unwrap();
+        assert_eq!(sample.path, None);
+        assert!(!sample.flag);
+        tools_from_env::<NoTools>().unwrap();
     }
 }
