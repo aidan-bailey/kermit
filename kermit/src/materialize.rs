@@ -25,12 +25,9 @@
 //! the same way, with [`BenchError::OutdatedCache`].
 
 use {
-    crate::kinds::{tools_from_env, BenchmarkKind, H2o, Lubm},
+    crate::kinds::{tools_from_env, BenchmarkKind, H2o, Lubm, Watdiv, WatdivBasic},
     anyhow::Context,
-    kermit_bench::{
-        BenchError, BenchmarkDefinition, GeneratorSpec, WatdivBasicSpec, WatdivSpec,
-        WatdivStressSpec,
-    },
+    kermit_bench::{BenchError, BenchmarkDefinition, GeneratorSpec},
     kermit_rdf::generator::{MetaHeader, Target},
     std::{
         fs,
@@ -294,18 +291,11 @@ fn dispatch(
     out_dir: &Path, spec_hash: &str,
 ) -> anyhow::Result<()> {
     match spec {
-        | GeneratorSpec::Watdiv(WatdivSpec {
-            scale,
-            stress,
-        }) => {
-            clear()?;
-            run_watdiv(*scale, stress, bench_name, out_dir, spec_hash)
+        | GeneratorSpec::Watdiv(spec) => {
+            regenerate::<Watdiv>(spec, clear, bench_name, out_dir, spec_hash)
         },
-        | GeneratorSpec::WatdivBasic(WatdivBasicSpec {
-            scale,
-        }) => {
-            clear()?;
-            run_watdiv_basic(*scale, bench_name, out_dir, spec_hash)
+        | GeneratorSpec::WatdivBasic(spec) => {
+            regenerate::<WatdivBasic>(spec, clear, bench_name, out_dir, spec_hash)
         },
         | GeneratorSpec::Lubm(spec) => {
             regenerate::<Lubm>(spec, clear, bench_name, out_dir, spec_hash)
@@ -348,10 +338,10 @@ pub(crate) fn kind_name(spec: &GeneratorSpec) -> &'static str {
     match spec {
         | GeneratorSpec::Watdiv {
             ..
-        } => "watdiv",
+        } => Watdiv::KIND,
         | GeneratorSpec::WatdivBasic {
             ..
-        } => "watdiv-basic",
+        } => WatdivBasic::KIND,
         | GeneratorSpec::Lubm(_) => <Lubm as BenchmarkKind>::KIND,
         | GeneratorSpec::Snap {
             ..
@@ -363,83 +353,15 @@ pub(crate) fn kind_name(spec: &GeneratorSpec) -> &'static str {
     }
 }
 
-fn run_watdiv(
-    scale: u32, stress: &WatdivStressSpec, bench_name: &str, out_dir: &Path, spec_hash: &str,
-) -> anyhow::Result<()> {
-    let vendor = vendored_watdiv_root();
-    let bin = std::env::var_os("KERMIT_WATDIV_BIN")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| vendor.join("bin/Release/watdiv"));
-    if !bin.exists() {
-        anyhow::bail!("watdiv binary not found at {bin:?}");
-    }
-    let driver_stress = kermit_rdf::driver::StressParams {
-        max_query_size: stress.max_query_size,
-        query_count: stress.query_count,
-        constants_per_query: stress.constants_per_query,
-        allow_join_vertex: stress.allow_join_vertex,
-    };
-    let inputs = kermit_rdf::pipeline::PipelineInputs {
-        driver: kermit_rdf::driver::DriverInputs {
-            watdiv_bin: &bin,
-            vendor_files: &vendor.join("files"),
-            model_file: &vendor.join("MODEL.txt"),
-            scale,
-            stress: driver_stress,
-            query_count_per_template: stress.query_count,
-            use_bwrap: std::env::var_os("KERMIT_NO_BWRAP").is_none(),
-        },
-        out_dir,
-        bench_name,
-        tag: bench_name,
-        spec_hash: Some(spec_hash),
-    };
-    kermit_rdf::pipeline::run_pipeline(&inputs)
-        .map_err(|e| anyhow::anyhow!("watdiv pipeline failed: {e}"))?;
-    Ok(())
-}
-
-fn run_watdiv_basic(
-    scale: u32, bench_name: &str, out_dir: &Path, spec_hash: &str,
-) -> anyhow::Result<()> {
-    let vendor = vendored_watdiv_root();
-    let bin = std::env::var_os("KERMIT_WATDIV_BIN")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| vendor.join("bin/Release/watdiv"));
-    if !bin.exists() {
-        anyhow::bail!("watdiv binary not found at {bin:?}");
-    }
-    let testsuite = vendor.join("testsuite");
-    let inputs = kermit_rdf::pipeline::PipelineInputs {
-        driver: kermit_rdf::driver::DriverInputs {
-            watdiv_bin: &bin,
-            vendor_files: &vendor.join("files"),
-            model_file: &vendor.join("MODEL.txt"),
-            scale,
-            // Basic templates ignore stress params; defaults are recorded in
-            // meta.json only for provenance.
-            stress: kermit_rdf::driver::StressParams::default(),
-            // One concrete query per template -> the 20 canonical L/S/F/C
-            // queries.
-            query_count_per_template: 1,
-            use_bwrap: std::env::var_os("KERMIT_NO_BWRAP").is_none(),
-        },
-        out_dir,
-        bench_name,
-        tag: bench_name,
-        spec_hash: Some(spec_hash),
-    };
-    kermit_rdf::pipeline::run_basic_pipeline(&inputs, &testsuite)
-        .map_err(|e| anyhow::anyhow!("watdiv basic pipeline failed: {e}"))?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use {
         super::*,
         crate::kinds::testing::{self, Probe},
-        kermit_bench::{H2oOrder, H2oSpec, JobSpec, LubmSpec, QueryDefinition, RelationSource},
+        kermit_bench::{
+            H2oOrder, H2oSpec, JobSpec, LubmSpec, QueryDefinition, RelationSource, WatdivSpec,
+            WatdivStressSpec,
+        },
     };
 
     fn static_def() -> BenchmarkDefinition {

@@ -18,6 +18,10 @@ pub(crate) use {h2o::H2o, job::Job, snap::Snap};
 mod lubm;
 pub(crate) use lubm::{Lubm, LubmTools};
 
+mod watdiv;
+
+pub(crate) use watdiv::{Watdiv, WatdivBasic};
+
 /// One generated-benchmark kind: how `bench gen <kind>` names it, and how both
 /// `bench gen` and `materialize` turn its spec into a cache directory.
 pub(crate) trait BenchmarkKind {
