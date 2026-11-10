@@ -27,6 +27,7 @@ use {
 mod bench;
 mod bench_report;
 mod execution;
+mod kinds;
 mod materialize;
 mod options;
 

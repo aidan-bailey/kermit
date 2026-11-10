@@ -2,13 +2,17 @@
 //! list` and `bench run` discover it.
 //!
 //! [`GenSubcommand`] is the clap subtree and [`run`] hands it to one handler
-//! per kind. `watdiv` and `lubm` drive `kermit-rdf`'s pipelines and take their
-//! own output flags; `snap`, `h2o` and `job` are `kermit_generate::Generator`s
-//! and share [`GenTarget`]'s. No handler records a `spec_hash`, which is what
-//! marks a generation as imperative rather than a workspace YAML's.
+//! per kind. A kind on the kind layer (`h2o`; the rest move over kind by kind)
+//! goes through the one generic driver [`gen`] over
+//! [`crate::kinds::BenchmarkKind`], with [`GenTarget`]'s output flags; the
+//! others keep their own handlers. No handler records a `spec_hash`, which is
+//! what marks a generation as imperative rather than a workspace YAML's.
 
 use {
-    crate::materialize::{vendored_lubm_jar, vendored_watdiv_root, workspace_root},
+    crate::{
+        kinds::{BenchmarkKind, H2o, NoTools},
+        materialize::{vendored_lubm_jar, vendored_watdiv_root, workspace_root},
+    },
     clap::Subcommand,
     kermit_bench::BenchmarkDefinition,
     std::path::PathBuf,
@@ -30,10 +34,10 @@ pub(crate) struct GenTarget {
 }
 
 impl GenTarget {
-    /// Resolves and creates `bench_name`'s output directory, as `bench gen
-    /// lubm` does: refuses a name a workspace YAML already uses, and notes
-    /// an undiscovered `--output-dir` and a non-empty directory on stderr.
-    fn prepare(&self, kind: &str, bench_name: &str) -> anyhow::Result<PathBuf> {
+    /// Refuses a benchmark name a workspace YAML already uses. It runs before
+    /// a kind's `preflight`, which runs before [`GenTarget::prepare`], so a
+    /// refused name touches nothing.
+    fn refuse_workspace_name(&self, bench_name: &str) -> anyhow::Result<()> {
         let workspace_names = kermit_bench::discovery::list_benchmarks(&workspace_root())
             .map_err(|e| anyhow::anyhow!("failed to enumerate workspace benchmarks: {e}"))?;
         if workspace_names.iter().any(|n| n == bench_name) {
@@ -43,6 +47,12 @@ impl GenTarget {
                 self.tag
             );
         }
+        Ok(())
+    }
+
+    /// Resolves and creates `bench_name`'s output directory: notes an
+    /// undiscovered `--output-dir` and a non-empty directory on stderr.
+    fn prepare(&self, kind: &str, bench_name: &str) -> anyhow::Result<PathBuf> {
         let out = kermit_generate::output_dir(bench_name, self.output_dir.as_deref())?;
         if !out.discovered {
             eprintln!(
@@ -178,6 +188,9 @@ pub(crate) enum GenSubcommand {
         spec: kermit_bench::H2oSpec,
 
         #[command(flatten)]
+        tools: NoTools,
+
+        #[command(flatten)]
         target: GenTarget,
     },
 
@@ -243,14 +256,47 @@ pub(crate) fn run(subcommand: GenSubcommand) -> anyhow::Result<()> {
 
         | GenSubcommand::H2o {
             spec,
+            tools,
             target,
-        } => run_gen_h2o(spec, target),
+        } => gen::<H2o>(spec, tools, target),
 
         | GenSubcommand::Job {
             spec,
             target,
         } => run_gen_job(spec, target),
     }
+}
+
+/// The one `bench gen` driver, for every kind on the kind layer. It runs, in
+/// order: the benchmark's name (`K::bench_name`); the equivalent declarative
+/// spec's validation, so a bad scale, template or name fails before anything
+/// else; the refusal of a name a workspace YAML uses; `K::preflight`, which
+/// creates and deletes nothing, so a host that cannot run the generator
+/// fails before the output directory exists; `GenTarget::prepare`;
+/// `K::generate`; and the summary line `[gen <kind>] wrote <dir> (<summary>)`.
+/// The run has no `spec_hash`, which marks it as imperative rather than a
+/// workspace YAML's.
+fn gen<K: BenchmarkKind>(spec: K::Spec, tools: K::Tools, target: GenTarget) -> anyhow::Result<()> {
+    let bench_name = K::bench_name(&spec, &target.tag)?;
+    BenchmarkDefinition {
+        name: bench_name.clone(),
+        description: String::new(),
+        relations: vec![],
+        queries: vec![],
+        generator: Some(spec.clone().into()),
+    }
+    .validate()?;
+    target.refuse_workspace_name(&bench_name)?;
+    let ready = K::preflight(&spec, tools)?;
+    let out_dir = target.prepare(K::KIND, &bench_name)?;
+    let summary = K::generate(&spec, &ready, kermit_rdf::generator::Target {
+        out_dir: &out_dir,
+        bench_name: &bench_name,
+        tag: &target.tag,
+        spec_hash: None,
+    })?;
+    eprintln!("[gen {}] wrote {} ({summary})", K::KIND, out_dir.display());
+    Ok(())
 }
 
 /// Handler for `bench gen watdiv`: materialise a fresh WatDiv benchmark on
@@ -463,6 +509,7 @@ fn run_gen_snap(spec: kermit_bench::SnapSpec, target: GenTarget) -> anyhow::Resu
         },
         | _ => anyhow::bail!("pass --graph, or --url together with --sha256"),
     };
+    target.refuse_workspace_name(&bench_name)?;
     let out = target.prepare("snap", &bench_name)?;
     let generator = SnapGenerator::new(
         kermit_rdf::generator::Target {
@@ -477,49 +524,6 @@ fn run_gen_snap(spec: kermit_bench::SnapSpec, target: GenTarget) -> anyhow::Resu
     );
     kermit_generate::run(&generator)?;
     eprintln!("snap benchmark written to {}", out.display());
-    Ok(())
-}
-
-/// The name of a `bench gen h2o` benchmark: `h2o-<scale>-<tag>`, as `bench
-/// gen lubm` names `lubm-<scale>-<tag>`. The seed and the order go to
-/// `meta.json`, not the name.
-fn h2o_bench_name(scale: u32, tag: &str) -> String { format!("h2o-{scale}-{tag}") }
-
-/// Handler for `bench gen h2o`: generate the H2O db-benchmark join relations
-/// and queries through [`kermit_generate::h2o::H2oGenerator`].
-///
-/// The benchmark is named by [`h2o_bench_name`]. The equivalent declarative
-/// spec is validated first (the floor and the name), before anything is
-/// written. The run has no `spec_hash`, like every imperative `bench gen`.
-fn run_gen_h2o(spec: kermit_bench::H2oSpec, target: GenTarget) -> anyhow::Result<()> {
-    use kermit_generate::h2o::{H2oGenerator, KeyPlan};
-
-    let bench_name = h2o_bench_name(spec.scale, &target.tag);
-
-    BenchmarkDefinition {
-        name: bench_name.clone(),
-        description: String::new(),
-        relations: vec![],
-        queries: vec![],
-        generator: Some(spec.clone().into()),
-    }
-    .validate()?;
-
-    let plan = KeyPlan::for_scale(spec.scale)?;
-    let out = target.prepare("h2o", &bench_name)?;
-    let generator = H2oGenerator::new(
-        kermit_rdf::generator::Target {
-            out_dir: &out,
-            bench_name: &bench_name,
-            tag: &target.tag,
-            spec_hash: None,
-        },
-        plan,
-        spec.seed,
-        spec.order,
-    );
-    kermit_generate::run(&generator)?;
-    eprintln!("h2o benchmark written to {}", out.display());
     Ok(())
 }
 
@@ -553,6 +557,7 @@ fn run_gen_job(spec: kermit_bench::JobSpec, target: GenTarget) -> anyhow::Result
     }
     .validate()?;
     let duckdb = Duckdb::locate()?;
+    target.refuse_workspace_name(&bench_name)?;
     let out_dir = target.prepare("job", &bench_name)?;
     let cache = raw::ensure(&duckdb, &raw::default_raw_dir()?)?;
     let generator = JobGenerator {
@@ -580,7 +585,10 @@ fn run_gen_job(spec: kermit_bench::JobSpec, target: GenTarget) -> anyhow::Result
 mod tests {
     use {
         super::*,
-        crate::{BenchSubcommand, Cli, Commands},
+        crate::{
+            kinds::testing::{self, Probe},
+            BenchSubcommand, Cli, Commands,
+        },
         clap::Parser,
     };
 
@@ -726,13 +734,6 @@ mod tests {
         }
     }
 
-    /// `h2o-<scale>-<tag>`, as `bench gen lubm` names `lubm-<scale>-<tag>`.
-    #[test]
-    fn h2o_bench_name_is_scale_and_tag() {
-        assert_eq!(h2o_bench_name(10_000_000, "dev"), "h2o-10000000-dev");
-        assert_eq!(h2o_bench_name(12_000_000, "a-b"), "h2o-12000000-a-b");
-    }
-
     /// Parses `bench gen <args>` (the kind first, its `--tag` among the
     /// flags) and returns the spec the subcommand carries, as the YAML
     /// `generator:` block would spell it.
@@ -844,5 +845,83 @@ mod tests {
             parse_gen(&["job", "--template", "6", "--tag", "t"]),
             parse_gen(&["job", "--template", "7", "--tag", "t"])
         );
+    }
+
+    /// A `GenTarget` writing under `parent`, as `--tag <tag> --output-dir
+    /// <parent>` does.
+    fn probe_target(parent: &tempfile::TempDir, tag: &str) -> GenTarget {
+        GenTarget {
+            tag: tag.to_string(),
+            output_dir: Some(parent.path().to_path_buf()),
+        }
+    }
+
+    /// `gen` names, validates, refuses, preflights, prepares and generates, in
+    /// that order, and hands `generate` a target with no `spec_hash`, the
+    /// tag, and an output directory that already exists.
+    #[test]
+    fn gen_runs_its_steps_in_order() {
+        testing::reset();
+        let parent = tempfile::tempdir().unwrap();
+        gen::<Probe>(testing::spec(), NoTools {}, probe_target(&parent, "ok")).unwrap();
+        assert_eq!(testing::take_log(), [
+            "preflight",
+            "generate tag=ok spec_hash=None dir_exists=true"
+        ]);
+        assert!(parent.path().join("probe-ok").is_dir());
+    }
+
+    /// A failing `preflight` leaves nothing behind: the output directory is
+    /// made only after it.
+    #[test]
+    fn gen_makes_no_directory_when_preflight_fails() {
+        testing::reset();
+        testing::fail_preflight();
+        let parent = tempfile::tempdir().unwrap();
+        let err =
+            gen::<Probe>(testing::spec(), NoTools {}, probe_target(&parent, "fails")).unwrap_err();
+        assert!(
+            err.to_string().contains("probe preflight failed"),
+            "{err:#}"
+        );
+        assert_eq!(testing::take_log(), ["preflight"]);
+        assert_eq!(std::fs::read_dir(parent.path()).unwrap().count(), 0);
+    }
+
+    /// An invalid spec is refused before anything else runs, `preflight`
+    /// included (Decision 8: every `bench gen` validates first).
+    #[test]
+    fn gen_validates_the_spec_before_preflight() {
+        testing::reset();
+        let parent = tempfile::tempdir().unwrap();
+        let below_the_floor = kermit_bench::H2oSpec {
+            scale: 1,
+            ..testing::spec()
+        };
+        let err = gen::<Probe>(
+            below_the_floor,
+            NoTools {},
+            probe_target(&parent, "invalid"),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("below the floor"), "{err:#}");
+        assert!(testing::take_log().is_empty());
+        assert_eq!(std::fs::read_dir(parent.path()).unwrap().count(), 0);
+    }
+
+    /// A tag that makes a workspace benchmark's name is refused with the
+    /// message `GenTarget::prepare` used to give; another tag is not.
+    #[test]
+    fn a_workspace_benchmark_name_is_refused() {
+        let target = GenTarget {
+            tag: "dev".to_string(),
+            output_dir: None,
+        };
+        let err = target.refuse_workspace_name("h2o").unwrap_err().to_string();
+        assert!(
+            err.contains("already exists in the workspace") && err.contains("--tag \"dev\""),
+            "{err}"
+        );
+        target.refuse_workspace_name("h2o-10000000-dev").unwrap();
     }
 }

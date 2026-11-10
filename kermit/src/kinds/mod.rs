@@ -1,0 +1,118 @@
+//! The generated-benchmark kinds: one [`BenchmarkKind`] per generator, shared
+//! by `bench gen <kind>` (`bench::gen::gen`) and by the YAML path
+//! (`materialize::regenerate`), so a kind's naming, tools, preflight and
+//! generation are written once.
+//!
+//! A kind is a marker type in its own file (`h2o.rs`: [`H2o`]) implementing
+//! [`BenchmarkKind`] over its `kermit_bench` spec struct. The `GeneratorSpec`
+//! match in `materialize::dispatch` and the `GenSubcommand` variant are the
+//! two sites that name the marker.
+
+use kermit_bench::GeneratorSpec;
+
+mod h2o;
+
+pub(crate) use h2o::H2o;
+
+/// One generated-benchmark kind: how `bench gen <kind>` names it, and how both
+/// `bench gen` and `materialize` turn its spec into a cache directory.
+pub(crate) trait BenchmarkKind {
+    /// The YAML `kind` and the `bench gen` subcommand (`"h2o"`).
+    const KIND: &'static str;
+    /// The kind's spec (`kermit_bench::H2oSpec`).
+    type Spec: Into<GeneratorSpec> + Clone;
+    /// External-tool overrides, each a flag with an environment fallback
+    /// (`--watdiv-bin` / `KERMIT_WATDIV_BIN`); `NoTools` for a kind with none.
+    type Tools: clap::Args + clap::FromArgMatches;
+    /// What `preflight` found: a resolved binary or jar, a located DuckDB.
+    type Ready;
+    /// `bench gen`'s benchmark name (`h2o-{scale}-{tag}`).
+    fn bench_name(spec: &Self::Spec, tag: &str) -> anyhow::Result<String>;
+    /// Checks the host can run the generator. Creates and deletes no file.
+    fn preflight(spec: &Self::Spec, tools: Self::Tools) -> anyhow::Result<Self::Ready>;
+    /// Writes the benchmark into `target.out_dir`; returns `bench gen`'s
+    /// summary.
+    fn generate(
+        spec: &Self::Spec, ready: &Self::Ready, target: kermit_rdf::generator::Target<'_>,
+    ) -> anyhow::Result<String>;
+}
+
+/// The tools of a kind that needs none: it adds no flag to its subcommand.
+#[derive(clap::Args, Debug, Clone, Copy, Default)]
+pub(crate) struct NoTools {}
+
+/// A test-only kind that records the order its steps run in, so a driver's
+/// ordering is checked rather than assumed. It reuses H2O's spec; its
+/// `preflight` can be made to fail, and nothing it does touches the disk.
+#[cfg(test)]
+pub(crate) mod testing {
+    use {
+        super::{BenchmarkKind, NoTools},
+        kermit_bench::H2oSpec,
+        kermit_rdf::generator::Target,
+        std::cell::{Cell, RefCell},
+    };
+
+    thread_local! {
+        static LOG: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+        static FAIL_PREFLIGHT: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Clears this thread's log and makes `preflight` succeed again.
+    pub(crate) fn reset() {
+        LOG.with_borrow_mut(Vec::clear);
+        FAIL_PREFLIGHT.set(false);
+    }
+
+    /// Appends `step` to this thread's log.
+    pub(crate) fn record(step: impl Into<String>) {
+        LOG.with_borrow_mut(|log| log.push(step.into()));
+    }
+
+    /// Returns and clears this thread's log.
+    pub(crate) fn take_log() -> Vec<String> { LOG.with_borrow_mut(std::mem::take) }
+
+    /// Makes `Probe::preflight` fail until the next [`reset`].
+    pub(crate) fn fail_preflight() { FAIL_PREFLIGHT.set(true); }
+
+    /// A valid spec (H2O's floor, seed and order).
+    pub(crate) fn spec() -> H2oSpec {
+        H2oSpec {
+            scale: kermit_bench::H2O_MIN_SCALE,
+            seed: kermit_bench::DEFAULT_H2O_SEED,
+            order: kermit_bench::H2oOrder::Shuffled,
+        }
+    }
+
+    /// The recording kind: `bench_name` is `probe-{tag}`, `preflight` and
+    /// `generate` log themselves.
+    pub(crate) struct Probe;
+
+    impl BenchmarkKind for Probe {
+        type Ready = ();
+        type Spec = H2oSpec;
+        type Tools = NoTools;
+
+        const KIND: &'static str = "probe";
+
+        fn bench_name(_spec: &H2oSpec, tag: &str) -> anyhow::Result<String> {
+            Ok(format!("probe-{tag}"))
+        }
+
+        fn preflight(_spec: &H2oSpec, _tools: NoTools) -> anyhow::Result<()> {
+            record("preflight");
+            anyhow::ensure!(!FAIL_PREFLIGHT.get(), "probe preflight failed");
+            Ok(())
+        }
+
+        fn generate(_spec: &H2oSpec, _ready: &(), target: Target<'_>) -> anyhow::Result<String> {
+            record(format!(
+                "generate tag={} spec_hash={:?} dir_exists={}",
+                target.tag,
+                target.spec_hash,
+                target.out_dir.is_dir()
+            ));
+            Ok("probe".to_string())
+        }
+    }
+}
