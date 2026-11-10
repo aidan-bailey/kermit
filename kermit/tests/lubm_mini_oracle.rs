@@ -4,9 +4,13 @@
 //! `lubm_cardinalities.rs` checks the paper's LUBM(1, 0) counts but needs the
 //! vendored jar and `java`, so it skips on CI. This test runs the same
 //! post-driver path — Univ-Bench entailment, partition, translate, emit
-//! (`kermit_rdf::lubm::pipeline::process_artifacts`), then
-//! `kermit::db::lftj_join` under every optimiser — on the committed
-//! `tests/fixtures/lubm-mini/abox.nt`, with no external tool. It lives in the
+//! (`kermit_rdf::lubm::pipeline::process_artifacts`) into a cache directory,
+//! with the hand counts as each query's `expected` — on the committed
+//! `tests/fixtures/lubm-mini/abox.nt`, with no external tool. The shared hook
+//! (`common/generated.rs`) then runs `bench probe -i all -a all` over it under
+//! every optimiser, so the 14 queries run on all four cells; the sorted tries'
+//! three seek strategies and the `KeyLevels` HashTrie cells, which the hook's
+//! default Layouts do not reach, are joined in-process. It lives in the
 //! `kermit` crate for the same reason as `lubm_cardinalities.rs`: only the
 //! binary depends on both `kermit-rdf` and the join engine.
 //!
@@ -107,7 +111,10 @@ mod common;
 
 use {
     clap::ValueEnum,
-    common::utils::{catalog_of, join_under_planner, load_parquet_inputs, JoinEntry},
+    common::{
+        generated::{assert_every_cell_answers_expected, bench_dir},
+        utils::{catalog_of, join_under_planner, load_parquet_inputs, JoinEntry},
+    },
     kermit_algos::{BinaryHashJoin, HashTriejoin, JoinQuery, LeapfrogTriejoin, Optimiser, Planner},
     kermit_bench::BenchmarkDefinition,
     kermit_ds::{
@@ -156,6 +163,10 @@ const EXPECTED: &[(&str, u64)] = &[
     ("q14", 1),
 ];
 
+/// The benchmark name every generation here uses, so a cache directory is
+/// `<cache_home>/kermit/benchmarks/lubm-mini` (`bench_dir`).
+const BENCH_NAME: &str = "lubm-mini";
+
 fn abox_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/lubm-mini/abox.nt")
 }
@@ -163,6 +174,14 @@ fn abox_path() -> PathBuf {
 /// Runs the post-driver LUBM pipeline over the committed mini ABox into a
 /// fresh temp dir, returning the dir and the `meta.json` it recorded.
 fn generate_mini(specs: &[LubmQuerySpec]) -> (tempfile::TempDir, LubmMeta) {
+    let out = tempfile::tempdir().expect("create temp dir");
+    let meta = generate_mini_into(specs, out.path());
+    (out, meta)
+}
+
+/// As [`generate_mini`], into `out_dir` (created if missing), so a test can
+/// generate into a cache directory the shared hook reads.
+fn generate_mini_into(specs: &[LubmQuerySpec], out_dir: &Path) -> LubmMeta {
     // Stand in for the driver: put the ABox where the jar's gunzipped output
     // would be. No jar runs, but `LubmMeta` records the jar's SHA-256, so
     // point `jar_path` at a placeholder file.
@@ -172,7 +191,6 @@ fn generate_mini(specs: &[LubmQuerySpec]) -> (tempfile::TempDir, LubmMeta) {
     let jar_placeholder = stage.root().join("no-jar-was-run");
     fs::write(&jar_placeholder, b"").expect("write jar placeholder");
 
-    let out = tempfile::tempdir().expect("create temp dir");
     let inputs = LubmPipelineInputs {
         driver: LubmDriverInputs {
             jar_path: &jar_placeholder,
@@ -182,8 +200,8 @@ fn generate_mini(specs: &[LubmQuerySpec]) -> (tempfile::TempDir, LubmMeta) {
             threads: 1,
             ontology_iri: DEFAULT_ONTOLOGY_IRI,
         },
-        out_dir: out.path(),
-        bench_name: "lubm-mini",
+        out_dir,
+        bench_name: BENCH_NAME,
         tag: "mini-oracle",
         queries: specs,
         spec_hash: None,
@@ -196,8 +214,7 @@ fn generate_mini(specs: &[LubmQuerySpec]) -> (tempfile::TempDir, LubmMeta) {
         ontology_iri: DEFAULT_ONTOLOGY_IRI.to_string(),
         stage,
     };
-    let meta = process_artifacts(&inputs, &raw).expect("mini LUBM pipeline must succeed");
-    (out, meta)
+    process_artifacts(&inputs, &raw).expect("mini LUBM pipeline must succeed")
 }
 
 /// Parses the `benchmark.yml` a generation emitted into `dir`.
@@ -240,7 +257,18 @@ fn cardinality_mismatches<R: Relation + Cardinality, JA: JoinEntry<R>>(
 
 #[test]
 fn mini_lubm_abox_query_cardinalities_match_hand_derivation() {
-    let specs = lubm_query_specs(false);
+    // The hand counts travel in the emitted `benchmark.yml` as each query's
+    // `expected`, which the shared hook then verifies on every cell.
+    let specs: Vec<LubmQuerySpec> = lubm_query_specs(false)
+        .into_iter()
+        .map(|spec| LubmQuerySpec {
+            expected_cardinality: EXPECTED
+                .iter()
+                .find(|(name, _)| *name == spec.name)
+                .map(|&(_, count)| count),
+            ..spec
+        })
+        .collect();
     let expected: HashMap<&str, u64> = EXPECTED.iter().copied().collect();
     let spec_names: Vec<&str> = specs.iter().map(|s| s.name.as_str()).collect();
     let expected_names: Vec<&str> = EXPECTED.iter().map(|(name, _)| *name).collect();
@@ -249,13 +277,29 @@ fn mini_lubm_abox_query_cardinalities_match_hand_derivation() {
         "every LUBM query needs a hand-counted cardinality"
     );
 
-    let (out, meta) = generate_mini(&specs);
-    let bench = emitted_benchmark(out.path());
+    let cache = tempfile::tempdir().expect("create the cache home");
+    let out = bench_dir(cache.path(), BENCH_NAME);
+    let meta = generate_mini_into(&specs, &out);
+    let bench = emitted_benchmark(&out);
     assert_eq!(bench.queries.len(), EXPECTED.len());
+    for q in &bench.queries {
+        assert_eq!(
+            q.expected,
+            Some(expected[q.name.as_str()]),
+            "{}: the emitted `expected` is not the hand count",
+            q.name
+        );
+    }
+
+    // All 14 queries on every cell the binary sweeps, under every optimiser:
+    // `bench probe -i all -a all`, which stops at the first count that differs
+    // from its `expected`.
+    assert_every_cell_answers_expected(cache.path(), BENCH_NAME);
 
     // The plan an optimiser picks changes the join's descent order, never its
     // answer. Iterating the CLI enum covers every optimiser, including ones
-    // added later, with no edit here.
+    // added later, with no edit here. The hook runs default Layouts only, so
+    // the Layouts it cannot reach are joined in-process.
     let optimisers = Optimiser::value_variants();
     let mut mismatches: Vec<String> = Vec::new();
     for &optimiser in optimisers {
@@ -267,48 +311,44 @@ fn mini_lubm_abox_query_cardinalities_match_hand_derivation() {
         mismatches.extend(cardinality_mismatches::<
             TreeTrie<LinearSeek>,
             LeapfrogTriejoin,
-        >(&bench, out.path(), &planner, &label, &expected));
+        >(&bench, &out, &planner, &label, &expected));
         mismatches.extend(cardinality_mismatches::<
             TreeTrie<BinarySeek>,
             LeapfrogTriejoin,
-        >(&bench, out.path(), &planner, &label, &expected));
+        >(&bench, &out, &planner, &label, &expected));
         mismatches.extend(cardinality_mismatches::<
             TreeTrie<GallopingSeek>,
             LeapfrogTriejoin,
-        >(&bench, out.path(), &planner, &label, &expected));
+        >(&bench, &out, &planner, &label, &expected));
         mismatches.extend(cardinality_mismatches::<
             ColumnTrie<LinearSeek>,
             LeapfrogTriejoin,
-        >(&bench, out.path(), &planner, &label, &expected));
+        >(&bench, &out, &planner, &label, &expected));
         mismatches.extend(cardinality_mismatches::<
             ColumnTrie<BinarySeek>,
             LeapfrogTriejoin,
-        >(&bench, out.path(), &planner, &label, &expected));
+        >(&bench, &out, &planner, &label, &expected));
         mismatches.extend(cardinality_mismatches::<
             ColumnTrie<GallopingSeek>,
             LeapfrogTriejoin,
-        >(&bench, out.path(), &planner, &label, &expected));
+        >(&bench, &out, &planner, &label, &expected));
         mismatches.extend(cardinality_mismatches::<
             HashTrie<SipHashStrategy>,
             HashTriejoin,
-        >(&bench, out.path(), &planner, &label, &expected));
+        >(&bench, &out, &planner, &label, &expected));
         mismatches.extend(cardinality_mismatches::<HashTrieSipKeys, HashTriejoin>(
-            &bench,
-            out.path(),
-            &planner,
-            &label,
-            &expected,
+            &bench, &out, &planner, &label, &expected,
         ));
         mismatches.extend(cardinality_mismatches::<
             HashTrieSipPrunedLazyKeys,
             HashTriejoin,
-        >(&bench, out.path(), &planner, &label, &expected));
+        >(&bench, &out, &planner, &label, &expected));
         // The keyed family: the binary join over `HashIndex`, which keeps
         // duplicates like `HashTrie`, so its counts are the same.
         mismatches.extend(cardinality_mismatches::<
             HashIndex<SipHashStrategy>,
             BinaryHashJoin,
-        >(&bench, out.path(), &planner, &label, &expected));
+        >(&bench, &out, &planner, &label, &expected));
     }
     assert!(
         mismatches.is_empty(),
