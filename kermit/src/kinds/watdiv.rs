@@ -98,6 +98,28 @@ fn pipeline_inputs<'a>(
     }
 }
 
+/// What the stress workload hands the pipeline from its spec: the stress
+/// parameters and the number of queries per template (the spec's
+/// `query_count`).
+fn stress_workload(spec: &WatdivSpec) -> (StressParams, u32) {
+    let stress = &spec.stress;
+    (
+        StressParams {
+            max_query_size: stress.max_query_size,
+            query_count: stress.query_count,
+            constants_per_query: stress.constants_per_query,
+            allow_join_vertex: stress.allow_join_vertex,
+        },
+        stress.query_count,
+    )
+}
+
+/// What the Basic workload hands the pipeline: basic templates ignore stress
+/// parameters (the defaults are recorded in `meta.json` only for provenance),
+/// and one concrete query per template gives the 20 canonical L/S/F/C
+/// queries.
+fn basic_workload() -> (StressParams, u32) { (StressParams::default(), 1) }
+
 /// The WatDiv stress workload (`benchmarks/watdiv-stress-*.yml`, `bench gen
 /// watdiv`).
 pub(crate) struct Watdiv;
@@ -120,19 +142,8 @@ impl BenchmarkKind for Watdiv {
     fn generate(
         spec: &WatdivSpec, ready: &WatdivReady, target: Target<'_>,
     ) -> anyhow::Result<String> {
-        let stress = &spec.stress;
-        let inputs = pipeline_inputs(
-            ready,
-            spec.scale,
-            StressParams {
-                max_query_size: stress.max_query_size,
-                query_count: stress.query_count,
-                constants_per_query: stress.constants_per_query,
-                allow_join_vertex: stress.allow_join_vertex,
-            },
-            stress.query_count,
-            target,
-        );
+        let (stress, query_count_per_template) = stress_workload(spec);
+        let inputs = pipeline_inputs(ready, spec.scale, stress, query_count_per_template, target);
         let meta =
             run_pipeline(&inputs).map_err(|e| anyhow::anyhow!("watdiv pipeline failed: {e}"))?;
         Ok(summary(&meta))
@@ -162,17 +173,8 @@ impl BenchmarkKind for WatdivBasic {
         spec: &WatdivBasicSpec, ready: &WatdivReady, target: Target<'_>,
     ) -> anyhow::Result<String> {
         let testsuite = ready.vendor.join("testsuite");
-        let inputs = pipeline_inputs(
-            ready,
-            spec.scale,
-            // Basic templates ignore stress params; defaults are recorded in
-            // meta.json only for provenance.
-            StressParams::default(),
-            // One concrete query per template -> the 20 canonical L/S/F/C
-            // queries.
-            1,
-            target,
-        );
+        let (stress, query_count_per_template) = basic_workload();
+        let inputs = pipeline_inputs(ready, spec.scale, stress, query_count_per_template, target);
         let meta = run_basic_pipeline(&inputs, &testsuite)
             .map_err(|e| anyhow::anyhow!("watdiv basic pipeline failed: {e}"))?;
         Ok(summary(&meta))
@@ -250,6 +252,53 @@ mod tests {
         assert!(!bare.use_bwrap);
         assert_eq!(sandboxed.bin, exe);
         assert_eq!(sandboxed.vendor, vendored_watdiv_root());
+    }
+
+    #[test]
+    fn the_stress_workload_maps_each_spec_field_to_its_own_parameter() {
+        // Four distinct values, so a swap of any two u32 fields shows.
+        let spec = WatdivSpec {
+            scale: 9,
+            stress: WatdivStressSpec {
+                max_query_size: 11,
+                query_count: 13,
+                constants_per_query: 17,
+                allow_join_vertex: true,
+            },
+        };
+        let (stress, per_template) = stress_workload(&spec);
+        assert_eq!(stress.max_query_size, 11);
+        assert_eq!(stress.query_count, 13);
+        assert_eq!(stress.constants_per_query, 17);
+        assert!(stress.allow_join_vertex);
+        assert_eq!(per_template, 13);
+    }
+
+    #[test]
+    fn the_basic_workload_asks_one_query_per_template_under_default_stress() {
+        let (stress, per_template) = basic_workload();
+        let default = StressParams::default();
+        assert_eq!(stress.max_query_size, default.max_query_size);
+        assert_eq!(stress.query_count, default.query_count);
+        assert_eq!(stress.constants_per_query, default.constants_per_query);
+        assert_eq!(stress.allow_join_vertex, default.allow_join_vertex);
+        assert_eq!(per_template, 1);
+    }
+
+    #[test]
+    fn no_bwrap_reads_its_variable_as_a_boolean() {
+        use clap::{builder::TypedValueParser, Command};
+        // The parser `no_bwrap` names; `kermit/tests/cli_watdiv_gen.rs` runs it
+        // through the variable itself.
+        let parser = clap::builder::FalseyValueParser::new();
+        let parse = |value: &str| {
+            parser
+                .parse_ref(&Command::new("t"), None, std::ffi::OsStr::new(value))
+                .unwrap()
+        };
+        assert!(!parse("0"));
+        assert!(!parse(""));
+        assert!(parse("1"));
     }
 
     #[test]
