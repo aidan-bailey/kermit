@@ -76,7 +76,7 @@ pub enum GeneratorSpec {
     Job(JobSpec),
 }
 
-/// The `kind: watdiv` spec: drives the WatDiv pipeline
+/// The fields of `kind: watdiv`: the WatDiv pipeline
 /// (`kermit_rdf::pipeline::run_pipeline`).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[cfg_attr(feature = "clap", derive(clap::Args))]
@@ -99,8 +99,8 @@ pub struct WatdivSpec {
     pub stress: WatdivStressSpec,
 }
 
-/// The `kind: watdiv-basic` spec: drives the WatDiv Basic Testing workload,
-/// the 20 canonical L/S/F/C query templates
+/// The fields of `kind: watdiv-basic`: the WatDiv Basic Testing workload, the
+/// 20 canonical L/S/F/C query templates
 /// (`kermit_rdf::pipeline::run_basic_pipeline`). It carries no stress
 /// parameters: the templates are fixed.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -119,7 +119,7 @@ pub struct WatdivBasicSpec {
     pub scale: u32,
 }
 
-/// The `kind: lubm` spec: drives the LUBM pipeline
+/// The fields of `kind: lubm`: the LUBM pipeline
 /// (`kermit_rdf::lubm::pipeline::run_lubm_pipeline`).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[cfg_attr(feature = "clap", derive(clap::Args))]
@@ -171,7 +171,8 @@ pub struct LubmSpec {
         )
     )]
     pub start_index: u32,
-    /// Ontology IRI (`--ontology`). Default [`DEFAULT_LUBM_ONTOLOGY`].
+    /// Ontology IRI (`--ontology`). Default
+    /// [`DEFAULT_LUBM_ONTOLOGY`].
     #[serde(default = "default_lubm_ontology")]
     #[cfg_attr(
         feature = "clap",
@@ -184,8 +185,8 @@ pub struct LubmSpec {
         )
     )]
     pub ontology: String,
-    /// Optional subset of the 14 LUBM queries to run, by stem (`q1` … `q14`).
-    /// `None` or omitted = all 14.
+    /// Optional subset of the 14 LUBM queries to run, by stem
+    /// (`q1` … `q14`). `None` or omitted = all 14.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(
         feature = "clap",
@@ -199,12 +200,12 @@ pub struct LubmSpec {
     pub queries: Option<Vec<String>>,
 }
 
-/// The `kind: snap` spec: drives the SNAP generator
+/// The fields of `kind: snap`: the SNAP generator
 /// (`kermit_generate::snap::SnapGenerator`), one symmetric `edge` relation
 /// from a SNAP community edge list and the four SNAP queries with their exact
-/// counts. It names the graph with `graph`, or a `url` and the `sha256` of the
-/// `.gz` it serves; exactly one of the two (`BenchmarkDefinition::validate`
-/// enforces it).
+/// counts. Names the graph with `graph`, or a `url` and the `sha256` of the
+/// `.gz` it serves; exactly one of the two ([`SnapSpec::validate`] enforces
+/// it).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[cfg_attr(feature = "clap", derive(clap::Args))]
 pub struct SnapSpec {
@@ -221,8 +222,8 @@ pub struct SnapSpec {
         )
     )]
     pub graph: Option<SnapGraph>,
-    /// A SNAP edge-list `.gz` to download instead of a named graph. Needs
-    /// `sha256`.
+    /// A SNAP edge-list `.gz` to download instead of a named graph.
+    /// Needs `sha256`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(
         feature = "clap",
@@ -234,9 +235,9 @@ pub struct SnapSpec {
         )
     )]
     pub url: Option<String>,
-    /// SHA-256 of the `.gz` at `url`, 64 lowercase hex characters. Forbidden
-    /// with `graph`, which carries its own. The spec hash covers this text,
-    /// not the file, so a `url` must pin its content here.
+    /// SHA-256 of the `.gz` at `url`, 64 lowercase hex characters. The
+    /// spec hash covers this text, not the file, so a `url` must pin
+    /// its content here. Forbidden with `graph`, which carries its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(
         feature = "clap",
@@ -248,8 +249,8 @@ pub struct SnapSpec {
         )
     )]
     pub sha256: Option<String>,
-    /// Optional subset of the four queries, in the order to emit them. `None`
-    /// or omitted = all four, in [`SnapQuery::ALL`] order.
+    /// Optional subset of the four queries, in the order to emit them.
+    /// `None` or omitted = all four, in [`SnapQuery::ALL`] order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(
         feature = "clap",
@@ -263,11 +264,11 @@ pub struct SnapSpec {
     pub queries: Option<Vec<SnapQuery>>,
 }
 
-/// The `kind: h2o` spec: drives the H2O generator
+/// The fields of `kind: h2o`: the H2O generator
 /// (`kermit_generate::h2o::H2oGenerator`), six relations from db-benchmark's
-/// join data generator (J1) at `scale` rows and the queries q1, q2 and q5 with
-/// their exact counts. All three fields are always serialized, so all three
-/// feed `spec_hash`.
+/// join data generator (J1) at `scale` rows, and the queries q1, q2 and q5
+/// with their exact counts. All three fields are always serialized, so all
+/// three feed `spec_hash`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[cfg_attr(feature = "clap", derive(clap::Args))]
 pub struct H2oSpec {
@@ -308,9 +309,9 @@ pub struct H2oSpec {
     pub order: H2oOrder,
 }
 
-/// The `kind: job` spec: drives the Join Order Benchmark generator
+/// The fields of `kind: job`: the Join Order Benchmark generator
 /// (`kermit_generate::job::JobGenerator`), every variant of one JOB template
-/// over IMDb with each alias's filters applied during generation. It has no
+/// over IMDb, with each alias's filters applied during generation. It has no
 /// `scale`: the template picks the queries and so the data.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[cfg_attr(feature = "clap", derive(clap::Args))]
