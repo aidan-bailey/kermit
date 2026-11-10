@@ -20,7 +20,7 @@ pub(crate) use lubm::{Lubm, LubmTools};
 
 mod watdiv;
 
-pub(crate) use watdiv::{Watdiv, WatdivBasic};
+pub(crate) use watdiv::{Watdiv, WatdivBasic, WatdivTools};
 
 /// One generated-benchmark kind: how `bench gen <kind>` names it, and how both
 /// `bench gen` and `materialize` turn its spec into a cache directory.

@@ -1,17 +1,17 @@
 //! `bench gen`: generate a benchmark on the fly into the cache, where `bench
 //! list` and `bench run` discover it.
 //!
-//! [`GenSubcommand`] is the clap subtree and [`run`] hands it to one handler
-//! per kind. A kind on the kind layer (`h2o`; the rest move over kind by kind)
-//! goes through the one generic driver [`gen`] over
-//! [`crate::kinds::BenchmarkKind`], with [`GenTarget`]'s output flags; the
-//! others keep their own handlers. No handler records a `spec_hash`, which is
-//! what marks a generation as imperative rather than a workspace YAML's.
+//! [`GenSubcommand`] is the clap subtree and [`run`] hands it to the one
+//! generic driver [`gen`] over [`crate::kinds::BenchmarkKind`], once per kind.
+//! Every subcommand takes its spec's flags, its kind's tool flags and
+//! [`GenTarget`]'s `--tag` and `--output-dir`. No kind records a `spec_hash`,
+//! which is what marks a generation as imperative rather than a workspace
+//! YAML's.
 
 use {
     crate::{
-        kinds::{BenchmarkKind, H2o, NoTools},
-        materialize::{vendored_watdiv_root, workspace_root},
+        kinds::{BenchmarkKind, H2o, NoTools, Watdiv, WatdivBasic, WatdivTools},
+        materialize::workspace_root,
     },
     clap::Subcommand,
     kermit_bench::BenchmarkDefinition,
@@ -79,49 +79,23 @@ impl GenTarget {
 pub(crate) enum GenSubcommand {
     /// Generate a fresh watdiv benchmark on the fly
     Watdiv {
-        /// Scale factor passed to watdiv -d (>= 1)
-        #[arg(
-            long,
-            value_name = "N",
-            required = true,
-            value_parser = clap::value_parser!(u32).range(1..)
-        )]
-        scale: u32,
+        #[command(flatten)]
+        spec: kermit_bench::WatdivSpec,
+        #[command(flatten)]
+        tools: WatdivTools,
+        #[command(flatten)]
+        target: GenTarget,
+    },
 
-        /// Tag appended to the benchmark name; must contain a non-numeric
-        /// character so it cannot collide with committed snapshot names
-        #[arg(long, value_name = "STRING", required = true)]
-        tag: String,
-
-        /// max-query-size for stress templates (default 5)
-        #[arg(long, value_name = "N", default_value = "5")]
-        max_query_size: u32,
-
-        /// concrete queries per template (default 20)
-        #[arg(long, value_name = "N", default_value = "20")]
-        query_count: u32,
-
-        /// constants per query (default 2)
-        #[arg(long, value_name = "N", default_value = "2")]
-        constants_per_query: u32,
-
-        /// allow join-vertex (default false)
-        #[arg(long)]
-        allow_join_vertex: bool,
-
-        /// Override the watdiv binary path (default: vendored)
-        #[arg(long, value_name = "PATH", env = "KERMIT_WATDIV_BIN")]
-        watdiv_bin: Option<PathBuf>,
-
-        /// Override the cache dir parent (default: ~/.cache/kermit/benchmarks).
-        /// NOTE: benchmarks generated outside the default cache are NOT
-        /// auto-discovered by `bench list/fetch/run`; mainly useful for tests.
-        #[arg(long, value_name = "PATH")]
-        output_dir: Option<PathBuf>,
-
-        /// Skip bwrap sandbox; require host /usr/share/dict/words
-        #[arg(long)]
-        no_bwrap: bool,
+    /// Generate a fresh WatDiv Basic Testing benchmark on the fly: the 20
+    /// canonical L/S/F/C queries
+    WatdivBasic {
+        #[command(flatten)]
+        spec: kermit_bench::WatdivBasicSpec,
+        #[command(flatten)]
+        tools: WatdivTools,
+        #[command(flatten)]
+        target: GenTarget,
     },
 
     /// Generate a fresh LUBM benchmark on the fly
@@ -175,26 +149,16 @@ pub(crate) enum GenSubcommand {
 pub(crate) fn run(subcommand: GenSubcommand) -> anyhow::Result<()> {
     match subcommand {
         | GenSubcommand::Watdiv {
-            scale,
-            tag,
-            max_query_size,
-            query_count,
-            constants_per_query,
-            allow_join_vertex,
-            watdiv_bin,
-            output_dir,
-            no_bwrap,
-        } => run_gen_watdiv(
-            scale,
-            tag,
-            max_query_size,
-            query_count,
-            constants_per_query,
-            allow_join_vertex,
-            watdiv_bin,
-            output_dir,
-            no_bwrap,
-        ),
+            spec,
+            tools,
+            target,
+        } => gen::<Watdiv>(spec, tools, target),
+
+        | GenSubcommand::WatdivBasic {
+            spec,
+            tools,
+            target,
+        } => gen::<WatdivBasic>(spec, tools, target),
 
         | GenSubcommand::Lubm {
             spec,
@@ -251,76 +215,6 @@ fn gen<K: BenchmarkKind>(spec: K::Spec, tools: K::Tools, target: GenTarget) -> a
         spec_hash: None,
     })?;
     eprintln!("[gen {}] wrote {} ({summary})", K::KIND, out_dir.display());
-    Ok(())
-}
-
-/// Handler for `bench gen watdiv`: materialise a fresh WatDiv benchmark on
-/// the fly via the `kermit-rdf` pipeline.
-#[allow(clippy::too_many_arguments)]
-fn run_gen_watdiv(
-    scale: u32, tag: String, max_query_size: u32, query_count: u32, constants_per_query: u32,
-    allow_join_vertex: bool, watdiv_bin: Option<PathBuf>, output_dir: Option<PathBuf>,
-    no_bwrap: bool,
-) -> anyhow::Result<()> {
-    let bench_name = format!("watdiv-stress-{scale}-{tag}");
-    let workspace = workspace_root();
-    let workspace_names = kermit_bench::discovery::list_benchmarks(&workspace)
-        .map_err(|e| anyhow::anyhow!("failed to enumerate workspace benchmarks: {e}"))?;
-    if workspace_names.iter().any(|n| n == &bench_name) {
-        anyhow::bail!(
-            "--tag {tag:?} produces bench name {bench_name:?} which already exists in the \
-             workspace; pick a different tag"
-        );
-    }
-    let vendor = vendored_watdiv_root();
-    let bin = watdiv_bin.unwrap_or_else(|| vendor.join("bin/Release/watdiv"));
-    if !bin.exists() {
-        anyhow::bail!("watdiv binary not found at {bin:?}");
-    }
-    let default_cache = kermit_bench::cache::base_cache_dir()
-        .map_err(|e| anyhow::anyhow!("no cache directory available: {e}"))?;
-    let cache_parent = output_dir.unwrap_or_else(|| default_cache.clone());
-    if cache_parent != default_cache {
-        eprintln!(
-            "[gen watdiv] note: --output-dir is set to {}; the generated benchmark will NOT be \
-             auto-discovered by `bench list/fetch/run` (those scan {})",
-            cache_parent.display(),
-            default_cache.display()
-        );
-    }
-    let out_dir = cache_parent.join(&bench_name);
-    std::fs::create_dir_all(&out_dir)?;
-
-    let stress = kermit_rdf::driver::StressParams {
-        max_query_size,
-        query_count,
-        constants_per_query,
-        allow_join_vertex,
-    };
-    let inputs = kermit_rdf::pipeline::PipelineInputs {
-        driver: kermit_rdf::driver::DriverInputs {
-            watdiv_bin: &bin,
-            vendor_files: &vendor.join("files"),
-            model_file: &vendor.join("MODEL.txt"),
-            scale,
-            stress,
-            query_count_per_template: query_count,
-            use_bwrap: !no_bwrap,
-        },
-        out_dir: &out_dir,
-        bench_name: &bench_name,
-        tag: &tag,
-        spec_hash: None,
-    };
-    let meta = kermit_rdf::pipeline::run_pipeline(&inputs)
-        .map_err(|e| anyhow::anyhow!("gen watdiv pipeline failed: {e}"))?;
-    eprintln!(
-        "[gen watdiv] wrote {} (triples={}, relations={}, queries={})",
-        out_dir.display(),
-        meta.triple_count,
-        meta.relation_count,
-        meta.query_count
-    );
     Ok(())
 }
 
@@ -481,10 +375,11 @@ mod tests {
                 spec, ..
             } => spec.into(),
             | GenSubcommand::Watdiv {
-                ..
-            } => {
-                panic!("`bench gen {args:?}` does not carry a spec yet")
-            },
+                spec, ..
+            } => spec.into(),
+            | GenSubcommand::WatdivBasic {
+                spec, ..
+            } => spec.into(),
         }
     }
 
@@ -536,6 +431,14 @@ mod tests {
                 vec!["lubm", "--scale", "1", "--tag", "t"],
                 "kind: lubm\nscale: 1\n".to_string(),
             ),
+            (
+                vec!["watdiv", "--scale", "7", "--tag", "t"],
+                "kind: watdiv\nscale: 7\n".to_string(),
+            ),
+            (
+                vec!["watdiv-basic", "--scale", "7", "--tag", "t"],
+                "kind: watdiv-basic\nscale: 7\n".to_string(),
+            ),
         ];
         for (args, yaml) in &cases {
             assert_eq!(
@@ -565,6 +468,68 @@ mod tests {
             parse_gen(&["job", "--template", "6", "--tag", "t"]),
             parse_gen(&["job", "--template", "7", "--tag", "t"])
         );
+    }
+
+    /// A stress flag reaches the `watdiv` spec and leaves the others at their
+    /// defaults, and the tool flags reach `watdiv-basic`'s tools.
+    #[test]
+    fn watdiv_stress_and_tool_flags_reach_the_subcommand() {
+        use kermit_bench::{GeneratorSpec, WatdivSpec, WatdivStressSpec};
+
+        let GeneratorSpec::Watdiv(WatdivSpec {
+            scale,
+            stress,
+        }) = parse_gen(&[
+            "watdiv",
+            "--scale",
+            "7",
+            "--tag",
+            "t",
+            "--max-query-size",
+            "9",
+            "--allow-join-vertex",
+        ])
+        else {
+            panic!("`bench gen watdiv` did not give a watdiv spec");
+        };
+        assert_eq!(scale, 7);
+        assert_eq!(stress.max_query_size, 9);
+        assert!(stress.allow_join_vertex);
+        assert_eq!(
+            stress.query_count,
+            WatdivStressSpec::default().query_count,
+            "an unset flag keeps its default"
+        );
+
+        let cli = Cli::try_parse_from([
+            "kermit",
+            "bench",
+            "gen",
+            "watdiv-basic",
+            "--scale",
+            "7",
+            "--tag",
+            "t",
+            "--watdiv-bin",
+            "/x/watdiv",
+            "--no-bwrap",
+        ])
+        .expect("the flags parse");
+        let Commands::Bench {
+            subcommand:
+                BenchSubcommand::Gen {
+                    subcommand:
+                        GenSubcommand::WatdivBasic {
+                            tools, ..
+                        },
+                },
+            ..
+        } = cli.command
+        else {
+            panic!("not a `bench gen watdiv-basic` command");
+        };
+        assert_eq!(tools.watdiv_bin, Some(PathBuf::from("/x/watdiv")));
+        assert!(tools.no_bwrap);
     }
 
     /// A `GenTarget` writing under `parent`, as `--tag <tag> --output-dir

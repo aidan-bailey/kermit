@@ -1,5 +1,5 @@
-//! Issue #78 row 7: `bench gen watdiv|lubm --scale 0` is a usage error,
-//! rejected by the CLI before anything runs. It used to reach the
+//! Issue #78 row 7: `bench gen watdiv|watdiv-basic|lubm --scale 0` is a usage
+//! error, rejected by the CLI before anything runs. It used to reach the
 //! vendored generator — WatDiv aborted with `boost::bad_lexical_cast`, the
 //! LUBM jar rejected it — after creating an empty cache directory.
 //!
@@ -41,6 +41,9 @@ fn assert_scale_zero_rejected(generator: &str) {
 
 #[test]
 fn watdiv_scale_zero_is_a_usage_error() { assert_scale_zero_rejected("watdiv"); }
+
+#[test]
+fn watdiv_basic_scale_zero_is_a_usage_error() { assert_scale_zero_rejected("watdiv-basic"); }
 
 #[test]
 fn lubm_scale_zero_is_a_usage_error() { assert_scale_zero_rejected("lubm"); }
