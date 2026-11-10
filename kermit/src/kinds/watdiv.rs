@@ -36,11 +36,14 @@ pub(crate) struct WatdivTools {
     pub(crate) no_bwrap: bool,
 }
 
-/// What `preflight` found: the binary, the vendor root and whether to sandbox.
+/// What `preflight` found: the binary, the vendor root, the vendor's `files`
+/// directory and `MODEL.txt`, and whether to sandbox.
 #[derive(Debug)]
 pub(crate) struct WatdivReady {
     bin: PathBuf,
     vendor: PathBuf,
+    files: PathBuf,
+    model: PathBuf,
     use_bwrap: bool,
 }
 
@@ -56,6 +59,8 @@ fn locate(tools: WatdivTools) -> anyhow::Result<WatdivReady> {
     }
     Ok(WatdivReady {
         bin,
+        files: vendor.join("files"),
+        model: vendor.join("MODEL.txt"),
         vendor,
         use_bwrap: !tools.no_bwrap,
     })
@@ -67,6 +72,30 @@ fn summary(meta: &PipelineMeta) -> String {
         "triples={}, relations={}, queries={}",
         meta.triple_count, meta.relation_count, meta.query_count
     )
+}
+
+/// The pipeline inputs both kinds share: the vendored binary, files and model
+/// from `ready`, and what differs per kind (the stress parameters and the
+/// number of queries per template).
+fn pipeline_inputs<'a>(
+    ready: &'a WatdivReady, scale: u32, stress: StressParams, query_count_per_template: u32,
+    target: Target<'a>,
+) -> PipelineInputs<'a> {
+    PipelineInputs {
+        driver: DriverInputs {
+            watdiv_bin: &ready.bin,
+            vendor_files: &ready.files,
+            model_file: &ready.model,
+            scale,
+            stress,
+            query_count_per_template,
+            use_bwrap: ready.use_bwrap,
+        },
+        out_dir: target.out_dir,
+        bench_name: target.bench_name,
+        tag: target.tag,
+        spec_hash: target.spec_hash,
+    }
 }
 
 /// The WatDiv stress workload (`benchmarks/watdiv-stress-*.yml`, `bench gen
@@ -92,28 +121,18 @@ impl BenchmarkKind for Watdiv {
         spec: &WatdivSpec, ready: &WatdivReady, target: Target<'_>,
     ) -> anyhow::Result<String> {
         let stress = &spec.stress;
-        let files = ready.vendor.join("files");
-        let model = ready.vendor.join("MODEL.txt");
-        let inputs = PipelineInputs {
-            driver: DriverInputs {
-                watdiv_bin: &ready.bin,
-                vendor_files: &files,
-                model_file: &model,
-                scale: spec.scale,
-                stress: StressParams {
-                    max_query_size: stress.max_query_size,
-                    query_count: stress.query_count,
-                    constants_per_query: stress.constants_per_query,
-                    allow_join_vertex: stress.allow_join_vertex,
-                },
-                query_count_per_template: stress.query_count,
-                use_bwrap: ready.use_bwrap,
+        let inputs = pipeline_inputs(
+            ready,
+            spec.scale,
+            StressParams {
+                max_query_size: stress.max_query_size,
+                query_count: stress.query_count,
+                constants_per_query: stress.constants_per_query,
+                allow_join_vertex: stress.allow_join_vertex,
             },
-            out_dir: target.out_dir,
-            bench_name: target.bench_name,
-            tag: target.tag,
-            spec_hash: target.spec_hash,
-        };
+            stress.query_count,
+            target,
+        );
         let meta =
             run_pipeline(&inputs).map_err(|e| anyhow::anyhow!("watdiv pipeline failed: {e}"))?;
         Ok(summary(&meta))
@@ -142,28 +161,18 @@ impl BenchmarkKind for WatdivBasic {
     fn generate(
         spec: &WatdivBasicSpec, ready: &WatdivReady, target: Target<'_>,
     ) -> anyhow::Result<String> {
-        let files = ready.vendor.join("files");
-        let model = ready.vendor.join("MODEL.txt");
         let testsuite = ready.vendor.join("testsuite");
-        let inputs = PipelineInputs {
-            driver: DriverInputs {
-                watdiv_bin: &ready.bin,
-                vendor_files: &files,
-                model_file: &model,
-                scale: spec.scale,
-                // Basic templates ignore stress params; defaults are recorded
-                // in meta.json only for provenance.
-                stress: StressParams::default(),
-                // One concrete query per template -> the 20 canonical L/S/F/C
-                // queries.
-                query_count_per_template: 1,
-                use_bwrap: ready.use_bwrap,
-            },
-            out_dir: target.out_dir,
-            bench_name: target.bench_name,
-            tag: target.tag,
-            spec_hash: target.spec_hash,
-        };
+        let inputs = pipeline_inputs(
+            ready,
+            spec.scale,
+            // Basic templates ignore stress params; defaults are recorded in
+            // meta.json only for provenance.
+            StressParams::default(),
+            // One concrete query per template -> the 20 canonical L/S/F/C
+            // queries.
+            1,
+            target,
+        );
         let meta = run_basic_pipeline(&inputs, &testsuite)
             .map_err(|e| anyhow::anyhow!("watdiv basic pipeline failed: {e}"))?;
         Ok(summary(&meta))
