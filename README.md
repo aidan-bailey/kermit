@@ -92,6 +92,7 @@ For ad-hoc data outside the committed YAMLs, `bench gen` drives the generators d
 
 ```sh
 kermit bench gen watdiv --scale 10 --tag dev   # → watdiv-stress-10-dev
+kermit bench gen watdiv-basic --scale 10 --tag dev   # → watdiv-basic-10-dev (the 20 fixed Basic Testing templates)
 kermit bench gen lubm   --scale 1  --tag dev   # → lubm-1-dev (JDK 8 required)
 kermit bench gen snap   --graph com-amazon --tag dev   # → snap-com-amazon-dev (downloads a 4.5 MB .gz, SHA-256 checked)
 kermit bench gen h2o    --scale 10000000 --tag dev   # → h2o-10000000-dev (N = 1e7 is the floor; nothing is downloaded)

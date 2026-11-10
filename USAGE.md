@@ -402,8 +402,8 @@ generator:
 
 On `bench run watdiv-100`, kermit hashes the spec, looks under
 `~/.cache/kermit/benchmarks/watdiv-100/`, and either reuses the cached
-data on a `spec_hash` match or invokes the underlying `kermit-rdf`
-pipeline (the same one `bench gen watdiv|lubm` uses) on first run.
+data on a `spec_hash` match or generates it on first run through the same
+code `bench gen <kind>` runs (the kind layer, `kermit/src/kinds/`).
 
 If the YAML's parameters change after a benchmark has been cached, the
 next `bench run` aborts with a `SpecDrift` error rather than silently
@@ -456,10 +456,29 @@ Tunables (all optional): `--max-query-size` (default 5),
 vendored binary, `--output-dir <PATH>` to write outside the default cache
 (generated benchmarks placed there are NOT auto-discovered by
 `bench list/fetch/run`), and `--no-bwrap` to skip the bwrap sandbox
-(requires host `/usr/share/dict/words`).
+(requires host `/usr/share/dict/words`). `KERMIT_NO_BWRAP` does the same
+on `bench gen` and on the regeneration `bench run` starts; it is a boolean:
+unset, `0`, `false`, `no`, `off` or empty keep bwrap, anything else skips it.
 
 On NixOS, run inside `nix develop` so the vendored binary's `libstdc++`
 loader and `bubblewrap` are on PATH.
+
+### Generate a WatDiv Basic Testing benchmark (`bench gen watdiv-basic`)
+
+The same vendored `watdiv` binary, run for the Basic Testing workload: the 20
+fixed L/S/F/C query templates of `benchmarks/watdiv-basic.yml`, so there are no
+stress flags. The benchmark is named `watdiv-basic-<scale>-<tag>`; as for
+`bench gen watdiv`, `--tag` must contain a non-numeric character.
+
+```sh
+kermit bench gen watdiv-basic --scale 10 --tag dev
+# → ~/.cache/kermit/benchmarks/watdiv-basic-10-dev/
+kermit bench run watdiv-basic-10-dev -i tree-trie -a leapfrog-triejoin
+```
+
+Tunables (all optional): `--watdiv-bin <PATH>` (also `KERMIT_WATDIV_BIN`),
+`--output-dir <PATH>` and `--no-bwrap` (also `KERMIT_NO_BWRAP`, with the meaning
+above).
 
 ### Generate a fresh LUBM benchmark (`bench gen lubm`)
 
@@ -486,7 +505,9 @@ documented default), `--start-index N` (default 0), `--threads N`
 (default 1, set higher to parallelise the jar at the cost of
 reproducibility), `--lubm-jar <PATH>` to override the vendored jar
 (also `KERMIT_LUBM_JAR`), `--ontology <URL>` to override the canonical
-Univ-Bench TBox URL (only useful if you've mirrored the ontology), and
+Univ-Bench TBox URL (only useful if you've mirrored the ontology),
+`--queries q1,q2,...` to emit a comma-delimited subset of the 14 queries
+(an unknown name is an error; the default is all 14), and
 `--output-dir <PATH>` to write outside the default cache (generated
 benchmarks placed there are NOT auto-discovered by
 `bench list/fetch/run`).

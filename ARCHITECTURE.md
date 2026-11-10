@@ -446,7 +446,7 @@ Generator-driven benchmarks materialise into:
 
 Each query in the cache-side `benchmark.yml` carries an `expected` cardinality when the generator knows it (LUBM at scale 1, seed 0, start index 0; never WatDiv), which `bench run --verify` checks before timing.
 
-`GeneratorSpec::spec_hash` is a SHA-256 over the canonical YAML serialisation of the spec. On `bench run <name>`, `kermit/src/materialize.rs::materialize` compares the cached `meta.json.spec_hash` against the current YAML's hash:
+`GeneratorSpec::spec_hash` is a SHA-256 over the canonical YAML serialisation of the spec. On `bench run <name>`, `kermit/src/materialize.rs::materialize` (which regenerates through the kind layer, `kermit/src/kinds/`, whose `BenchmarkKind` impls `bench gen` runs too) compares the cached `meta.json.spec_hash` against the current YAML's hash:
 
 - **Match** → load cache-side `benchmark.yml` and short-circuit.
 - **Mismatch** without `--force` → return `BenchError::SpecDrift` (regenerating a multi-minute pipeline silently is not desired).
@@ -489,7 +489,7 @@ The binary exposes two top-level subcommands:
   - `bench list` — list benchmarks; status distinguishes `cached` / `not cached` for static and `not generated` / `cached` / `stale` for generator-driven.
   - `bench fetch [<NAME>]` — download relation parquets for static benchmarks.
   - `bench clean [<NAME>]` — remove cached benchmark artefacts.
-  - `bench gen { watdiv | lubm | snap | h2o | job }` — imperative on-the-fly generation, bypassing YAML; writes into the same cache layout under a user-supplied `--tag`.
+  - `bench gen { watdiv | watdiv-basic | lubm | snap | h2o | job }` — imperative on-the-fly generation, bypassing YAML; writes into the same cache layout under a user-supplied `--tag`.
 
 Working examples live in `README.md` and `USAGE.md`; the YAML schema and generator-spec details live in `benchmarks/README.md`.
 
