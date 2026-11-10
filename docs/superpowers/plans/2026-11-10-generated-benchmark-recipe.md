@@ -8026,11 +8026,12 @@ Story 4 and Story 5 make `bench gen h2o` and `bench gen snap` print the driver's
 - Modify: `docs/benchmarks/SNAP.md:28-29`
 - Modify: `docs/benchmarks/H2O.md:340` (the Tests-table row for `kermit/src/bench/gen.rs`)
 - Modify: `docs/benchmarks/SNAP.md:293` (the Tests-table row for `kermit/src/bench/gen.rs`)
+- Modify: `docs/benchmarks/SNAP.md:294` (the Tests-table row for `kermit/src/materialize.rs`)
 
 - [ ] **Step 1: Write the failing check**
 
 ```bash
-bash -c 'grep -q "\[gen h2o\] wrote" docs/benchmarks/H2O.md && grep -q "\[gen snap\] wrote" docs/benchmarks/SNAP.md && ! grep -n "benchmark written to" docs/benchmarks/H2O.md docs/benchmarks/SNAP.md && ! grep -n "h2o_clap_names_match_the_spec_names\|h2o_bench_name_is_scale_and_tag" docs/benchmarks/H2O.md && ! grep -n "snap_clap_names_match_the_spec_names\|snap_bench_name_follows_the_graph_or_the_url_stem" docs/benchmarks/SNAP.md'
+bash -c 'grep -q "\[gen h2o\] wrote" docs/benchmarks/H2O.md && grep -q "\[gen snap\] wrote" docs/benchmarks/SNAP.md && ! grep -n "benchmark written to" docs/benchmarks/H2O.md docs/benchmarks/SNAP.md && ! grep -n "h2o_clap_names_match_the_spec_names\|h2o_bench_name_is_scale_and_tag" docs/benchmarks/H2O.md && ! grep -n "snap_clap_names_match_the_spec_names\|snap_bench_name_follows_the_graph_or_the_url_stem\|run_snap_without_a_source_is_an_error" docs/benchmarks/SNAP.md && grep -q "preflight_without_a_source_is_an_error" docs/benchmarks/SNAP.md'
 ```
 
 - [ ] **Step 2: Run it to see it fail**
@@ -8093,6 +8094,19 @@ with
 | `kermit-bench/src/definition.rs` (`clap_tests::value_enum_names_are_the_spec_names`) | The CLI's value names equal the spec's serde names | always; runs under `--features clap`, which `cargo test -p kermit` also turns on |
 | `kermit/src/bench/gen.rs` (`snap_flags_conflict_and_require_as_documented`) | `--graph` and `--url`/`--sha256` conflict and require as documented | always |
 | `kermit/src/kinds/snap.rs` (`bench_name_follows_the_graph_or_the_url_stem`) | The benchmark name follows the graph or the URL's stem | always |
+```
+
+(e) `docs/benchmarks/SNAP.md`, the next Tests-table row. Story 5 deletes `run_snap_without_a_source_is_an_error` from `kermit/src/materialize.rs`; its check is now `preflight_without_a_source_is_an_error` in `kermit/src/kinds/snap.rs`. Replace the row
+
+```text
+| `kermit/src/materialize.rs` (`run_snap_without_a_source_is_an_error`, `generator_failure_keeps_the_context_chain`) | A `snap` spec with neither source fails cleanly; a generator's `anyhow` context chain reaches the error message | always |
+```
+
+with
+
+```text
+| `kermit/src/kinds/snap.rs` (`preflight_without_a_source_is_an_error`) | A `snap` spec with neither source fails cleanly in `preflight` | always |
+| `kermit/src/materialize.rs` (`generator_failure_keeps_the_context_chain`) | A generator's `anyhow` context chain reaches the error message | always |
 ```
 
 - [ ] **Step 4: Run it to see it pass**
