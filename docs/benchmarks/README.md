@@ -1,6 +1,6 @@
 # Benchmark reference
 
-This directory contains reference docs for Kermit's generator-driven RDF
+This directory contains reference docs for Kermit's generator-driven
 benchmarks. For each benchmark, see its dedicated doc; for cross-benchmark
 comparison, see the matrix below. The schema at the bottom of this file is
 the canonical template every benchmark doc follows.
@@ -60,7 +60,7 @@ distinguishing value.
 
 Each benchmark doc in this directory follows the schema below. The schema
 serves two purposes: it makes the docs uniform enough to skim quickly, and
-it gives contributors a checklist when adding a new generator-driven RDF
+it gives contributors a checklist when adding a new generator-driven
 benchmark.
 
 ### Required sections (in canonical order)
@@ -69,7 +69,7 @@ benchmark.
 |---|---|---|
 | 1 | `# <NAME> (<expansion>)` | 1–2 paragraphs (~80–150 words): what it is, who introduced it (paper cite), why kermit uses it. Closing sentence positions it vs. siblings and links to the comparison matrix above. |
 | 2 | `## How to run` | 1–3 `###` subsections: **Committed snapshots** (when applicable), **On-the-fly generation** (always), **Declarative YAML spec (commit-and-run)** (always). On-the-fly subsection contains a `Flag \| Default \| Notes` CLI flag table. YAML subsection contains a code block showing every `generator:` key with required/optional notes below. |
-| 3 | `## Pipeline` | ASCII diagram: generator on the left, kermit-rdf stages on the right, arrows down. 1–2 sentences flagging pipeline-specific quirks. |
+| 3 | `## Pipeline` | ASCII diagram: generator on the left, `kermit-rdf` or `kermit-generate` stages on the right, arrows down. 1–2 sentences flagging pipeline-specific quirks. |
 | 4 | `## Output layout` | Code block with the directory tree under `~/.cache/kermit/benchmarks/<bench-id>/` and one-line annotations. Short paragraph describing `meta.json` contents. |
 | 5 | `## Workload reference` | Named-query benchmarks: `# \| Shape \| Pre-materialisation needed \| Reference cardinality` table (cite source). Mechanical workloads: `Parameter \| Effect` table for workload-shape params + distribution stats. Always include a representative emitted query so the reader sees what LFTJ consumes. |
 | 6 | `## Determinism` | Whether the benchmark is deterministic and per what tuple of inputs. How reproducibility is achieved (or why it can't be). What `meta.json` records for post-hoc identification. |
@@ -121,10 +121,18 @@ Parameters appear in three places. Never duplicate without a cross-reference.
 
 ### Adding a new benchmark
 
-1. Add a row to the [comparison matrix](#cross-benchmark-comparison) above.
-   Adding new dimensions (rows) requires filling them in for *every* existing
-   benchmark in the same change.
-2. Add an entry to the [Index](#index) above.
-3. Create `docs/benchmarks/<NAME>.md` following the schema. Required sections
+This is step 9 ("Docs") of "Adding a generated benchmark" in `CLAUDE.md`, whose
+steps 0-8 build the spec, the generator, the kind and the tests. A new kind
+changes these documents, in the same change as its code:
+
+1. Create `docs/benchmarks/<NAME>.md` following the schema. Required sections
    in canonical order; applicable-when-relevant sections only when their
    triggers apply. Use the existing LUBM and WatDiv docs as worked examples.
+2. Add an entry to the [Index](#index) above.
+3. Add a column to the [comparison matrix](#cross-benchmark-comparison) above,
+   with every row filled in. Adding new dimensions (rows) requires filling
+   them in for *every* existing benchmark in the same change.
+4. Add the kind's field table to `benchmarks/README.md`.
+5. In `CLAUDE.md`, add a `bench gen <kind>` line to Build Commands, an entry to
+   Benchmark Reference Docs, and the kind to the kind lists (the
+   `kermit-generate` architecture entry, the declarative-generator gotcha).
