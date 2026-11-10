@@ -548,19 +548,19 @@ fn run_gen_snap(
     queries: Vec<SnapQueryArg>, target: GenTarget,
 ) -> anyhow::Result<()> {
     use {
-        kermit_bench::{GeneratorSpec, SnapGraph, SnapQuery},
+        kermit_bench::{GeneratorSpec, SnapGraph, SnapQuery, SnapSpec},
         kermit_generate::snap::{SnapGenerator, SnapSource},
     };
 
     let graph = graph.map(SnapGraph::from);
     let queries: Vec<SnapQuery> = queries.into_iter().map(SnapQuery::from).collect();
     let queries = (!queries.is_empty()).then_some(queries);
-    let spec = GeneratorSpec::Snap {
+    let spec = GeneratorSpec::Snap(SnapSpec {
         graph,
         url: url.clone(),
         sha256: sha256.clone(),
         queries: queries.clone(),
-    };
+    });
 
     let bench_name = snap_bench_name(graph, url.as_deref(), &target.tag)?;
 
@@ -611,7 +611,7 @@ fn h2o_bench_name(scale: u32, tag: &str) -> String { format!("h2o-{scale}-{tag}"
 /// written. The run has no `spec_hash`, like every imperative `bench gen`.
 fn run_gen_h2o(scale: u32, seed: u32, order: H2oOrderArg, target: GenTarget) -> anyhow::Result<()> {
     use {
-        kermit_bench::{GeneratorSpec, H2oOrder},
+        kermit_bench::{GeneratorSpec, H2oOrder, H2oSpec},
         kermit_generate::h2o::{H2oGenerator, KeyPlan},
     };
 
@@ -623,11 +623,11 @@ fn run_gen_h2o(scale: u32, seed: u32, order: H2oOrderArg, target: GenTarget) -> 
         description: String::new(),
         relations: vec![],
         queries: vec![],
-        generator: Some(GeneratorSpec::H2o {
+        generator: Some(GeneratorSpec::H2o(H2oSpec {
             scale,
             seed,
             order,
-        }),
+        })),
     }
     .validate()?;
 
@@ -674,9 +674,9 @@ fn run_gen_job(template: u8, target: GenTarget) -> anyhow::Result<()> {
         description: String::new(),
         relations: vec![],
         queries: vec![],
-        generator: Some(kermit_bench::GeneratorSpec::Job {
+        generator: Some(kermit_bench::GeneratorSpec::Job(kermit_bench::JobSpec {
             template,
-        }),
+        })),
     }
     .validate()?;
     let duckdb = Duckdb::locate()?;

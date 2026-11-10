@@ -28,8 +28,9 @@ pub(crate) const BENCHMARKS_DIR: &str = "benchmarks";
 
 pub use {
     definition::{
-        BenchmarkDefinition, GeneratorSpec, H2oOrder, QueryDefinition, RelationSource, SnapGraph,
-        SnapQuery, WatdivStressSpec, DEFAULT_H2O_SEED, DEFAULT_LUBM_ONTOLOGY, H2O_MIN_SCALE,
+        BenchmarkDefinition, GeneratorSpec, H2oOrder, H2oSpec, JobSpec, LubmSpec, QueryDefinition,
+        RelationSource, SnapGraph, SnapQuery, SnapSpec, WatdivBasicSpec, WatdivSpec,
+        WatdivStressSpec, DEFAULT_H2O_SEED, DEFAULT_LUBM_ONTOLOGY, H2O_MIN_SCALE,
     },
     error::BenchError,
 };

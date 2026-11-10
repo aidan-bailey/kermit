@@ -31,7 +31,9 @@ use {
     clap::ValueEnum,
     common::utils::{catalog_of, join_under_planner, load_parquet_inputs, JoinEntry},
     kermit_algos::{HashTriejoin, JoinQuery, LeapfrogTriejoin, Optimiser, Planner},
-    kermit_bench::{discovery::load_benchmark, BenchmarkDefinition, GeneratorSpec, H2oOrder},
+    kermit_bench::{
+        discovery::load_benchmark, BenchmarkDefinition, GeneratorSpec, H2oOrder, H2oSpec,
+    },
     kermit_ds::{Cardinality, ColumnTrie, GallopingSeek, HashTrie, Relation, TreeTrie},
     kermit_generate::h2o::{H2oGenerator, KeyPlan},
     kermit_iters::SipHashStrategy,
@@ -166,11 +168,11 @@ fn committed_yamls_declare_h2o_at_the_floor() {
         let def = load_benchmark(root, name).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(
             def.generator,
-            Some(GeneratorSpec::H2o {
+            Some(GeneratorSpec::H2o(H2oSpec {
                 scale: 10_000_000,
                 seed: 108,
                 order,
-            }),
+            })),
             "{name}"
         );
         assert!(

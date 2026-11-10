@@ -55,95 +55,324 @@ pub struct BenchmarkDefinition {
 
 /// A declarative generator spec. Tagged on the `kind` field
 /// (`kind: watdiv`, `kind: watdiv-basic`, `kind: lubm`, `kind: snap`,
-/// `kind: h2o` or `kind: job`).
+/// `kind: h2o` or `kind: job`). Each variant wraps its kind's spec struct,
+/// which holds the kind's fields and checks them (`validate`).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum GeneratorSpec {
     /// Drives the WatDiv pipeline (`kermit_rdf::pipeline::run_pipeline`).
-    Watdiv {
-        /// Scale factor passed to `watdiv -d` (>= 1).
-        scale: u32,
-        /// Stress-template parameters. Defaults to the same values as the
-        /// `bench gen watdiv` CLI defaults.
-        #[serde(default)]
-        stress: WatdivStressSpec,
-    },
-    /// Drives the WatDiv Basic Testing workload — the 20 canonical L/S/F/C
-    /// query templates (`kermit_rdf::pipeline::run_basic_pipeline`). Carries
-    /// no stress parameters: the templates are fixed.
-    WatdivBasic {
-        /// Scale factor passed to `watdiv -d` (>= 1).
-        scale: u32,
-    },
+    Watdiv(WatdivSpec),
+    /// Drives the WatDiv Basic Testing workload.
+    WatdivBasic(WatdivBasicSpec),
     /// Drives the LUBM pipeline
     /// (`kermit_rdf::lubm::pipeline::run_lubm_pipeline`).
-    Lubm {
-        /// Universities to generate (`-u`); must be >= 1.
-        scale: u32,
-        /// RNG seed (`-s`). Default `0`.
-        #[serde(default = "default_lubm_seed")]
-        seed: u32,
-        /// Worker thread count (`-t`). Default `1` for reproducibility.
-        #[serde(default = "default_lubm_threads")]
-        threads: u32,
-        /// Starting university index (`-i`). Default `0`.
-        #[serde(default)]
-        start_index: u32,
-        /// Ontology IRI (`--ontology`). Default
-        /// [`DEFAULT_LUBM_ONTOLOGY`].
-        #[serde(default = "default_lubm_ontology")]
-        ontology: String,
-        /// Optional subset of the 14 LUBM queries to run, by stem
-        /// (`q1` … `q14`). `None` or omitted = all 14.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        queries: Option<Vec<String>>,
-    },
-    /// Drives the SNAP generator (`kermit_generate::snap::SnapGenerator`):
-    /// one symmetric `edge` relation from a SNAP community edge list, and the
-    /// four SNAP queries with their exact counts. Names the graph with
-    /// `graph`, or a `url` and the `sha256` of the `.gz` it serves; exactly
-    /// one of the two ([`BenchmarkDefinition::validate`] enforces it).
-    Snap {
-        /// A named graph with a pinned download.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        graph: Option<SnapGraph>,
-        /// A SNAP edge-list `.gz` to download instead of a named graph.
-        /// Needs `sha256`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        url: Option<String>,
-        /// SHA-256 of the `.gz` at `url`, 64 lowercase hex characters. The
-        /// spec hash covers this text, not the file, so a `url` must pin
-        /// its content here. Forbidden with `graph`, which carries its own.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        sha256: Option<String>,
-        /// Optional subset of the four queries, in the order to emit them.
-        /// `None` or omitted = all four, in [`SnapQuery::ALL`] order.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        queries: Option<Vec<SnapQuery>>,
-    },
-    /// Drives the H2O generator (`kermit_generate::h2o::H2oGenerator`): six
-    /// relations from db-benchmark's join data generator (J1) at `scale` rows,
-    /// and the queries q1, q2 and q5 with their exact counts. All three
-    /// fields are always serialized, so all three feed `spec_hash`.
-    H2o {
-        /// N, the rows of `x`. At least [`H2O_MIN_SCALE`].
-        scale: u32,
-        /// Default [`DEFAULT_H2O_SEED`] (upstream's `set.seed(108)`).
-        #[serde(default = "default_h2o_seed")]
-        seed: u32,
-        /// Default [`H2oOrder::Shuffled`].
-        #[serde(default)]
-        order: H2oOrder,
-    },
+    Lubm(LubmSpec),
+    /// Drives the SNAP generator (`kermit_generate::snap::SnapGenerator`).
+    Snap(SnapSpec),
+    /// Drives the H2O generator (`kermit_generate::h2o::H2oGenerator`).
+    H2o(H2oSpec),
     /// Drives the Join Order Benchmark generator
-    /// (`kermit_generate::job::JobGenerator`): every variant of one JOB
-    /// template over IMDb, with each alias's filters applied during
-    /// generation. It has no `scale`: the template picks the queries and so
-    /// the data.
-    Job {
-        /// The JOB template, `1` to `33`.
-        template: u8,
-    },
+    /// (`kermit_generate::job::JobGenerator`).
+    Job(JobSpec),
+}
+
+/// The fields of `kind: watdiv`: the WatDiv pipeline
+/// (`kermit_rdf::pipeline::run_pipeline`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub struct WatdivSpec {
+    /// Scale factor passed to `watdiv -d` (>= 1).
+    pub scale: u32,
+    /// Stress-template parameters. Defaults to the same values as the
+    /// `bench gen watdiv` CLI defaults.
+    #[serde(default)]
+    pub stress: WatdivStressSpec,
+}
+
+/// The fields of `kind: watdiv-basic`: the WatDiv Basic Testing workload, the
+/// 20 canonical L/S/F/C query templates
+/// (`kermit_rdf::pipeline::run_basic_pipeline`). It carries no stress
+/// parameters: the templates are fixed.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub struct WatdivBasicSpec {
+    /// Scale factor passed to `watdiv -d` (>= 1).
+    pub scale: u32,
+}
+
+/// The fields of `kind: lubm`: the LUBM pipeline
+/// (`kermit_rdf::lubm::pipeline::run_lubm_pipeline`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub struct LubmSpec {
+    /// Universities to generate (`-u`); must be >= 1.
+    pub scale: u32,
+    /// RNG seed (`-s`). Default `0`.
+    #[serde(default = "default_lubm_seed")]
+    pub seed: u32,
+    /// Worker thread count (`-t`). Default `1` for reproducibility.
+    #[serde(default = "default_lubm_threads")]
+    pub threads: u32,
+    /// Starting university index (`-i`). Default `0`.
+    #[serde(default)]
+    pub start_index: u32,
+    /// Ontology IRI (`--ontology`). Default
+    /// [`DEFAULT_LUBM_ONTOLOGY`].
+    #[serde(default = "default_lubm_ontology")]
+    pub ontology: String,
+    /// Optional subset of the 14 LUBM queries to run, by stem
+    /// (`q1` … `q14`). `None` or omitted = all 14.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queries: Option<Vec<String>>,
+}
+
+/// The fields of `kind: snap`: the SNAP generator
+/// (`kermit_generate::snap::SnapGenerator`), one symmetric `edge` relation
+/// from a SNAP community edge list and the four SNAP queries with their exact
+/// counts. Names the graph with `graph`, or a `url` and the `sha256` of the
+/// `.gz` it serves; exactly one of the two ([`SnapSpec::validate`] enforces
+/// it).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub struct SnapSpec {
+    /// A named graph with a pinned download.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graph: Option<SnapGraph>,
+    /// A SNAP edge-list `.gz` to download instead of a named graph.
+    /// Needs `sha256`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// SHA-256 of the `.gz` at `url`, 64 lowercase hex characters. The
+    /// spec hash covers this text, not the file, so a `url` must pin
+    /// its content here. Forbidden with `graph`, which carries its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    /// Optional subset of the four queries, in the order to emit them.
+    /// `None` or omitted = all four, in [`SnapQuery::ALL`] order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queries: Option<Vec<SnapQuery>>,
+}
+
+/// The fields of `kind: h2o`: the H2O generator
+/// (`kermit_generate::h2o::H2oGenerator`), six relations from db-benchmark's
+/// join data generator (J1) at `scale` rows, and the queries q1, q2 and q5
+/// with their exact counts. All three fields are always serialized, so all
+/// three feed `spec_hash`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub struct H2oSpec {
+    /// N, the rows of `x`. At least [`H2O_MIN_SCALE`].
+    pub scale: u32,
+    /// Default [`DEFAULT_H2O_SEED`] (upstream's `set.seed(108)`).
+    #[serde(default = "default_h2o_seed")]
+    pub seed: u32,
+    /// Default [`H2oOrder::Shuffled`].
+    #[serde(default)]
+    pub order: H2oOrder,
+}
+
+/// The fields of `kind: job`: the Join Order Benchmark generator
+/// (`kermit_generate::job::JobGenerator`), every variant of one JOB template
+/// over IMDb, with each alias's filters applied during generation. It has no
+/// `scale`: the template picks the queries and so the data.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub struct JobSpec {
+    /// The JOB template, `1` to `33`.
+    pub template: u8,
+}
+
+impl WatdivSpec {
+    /// Checks the spec, naming the first problem: the scale must be >= 1.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reason the spec is invalid.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.scale == 0 {
+            return Err("watdiv generator scale must be >= 1".to_string());
+        }
+        Ok(())
+    }
+}
+
+impl WatdivBasicSpec {
+    /// Checks the spec, naming the first problem: the scale must be >= 1.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reason the spec is invalid.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.scale == 0 {
+            return Err("watdiv-basic generator scale must be >= 1".to_string());
+        }
+        Ok(())
+    }
+}
+
+impl LubmSpec {
+    /// Checks the spec, naming the first problem: the scale must be >= 1, the
+    /// ontology non-empty, and `queries`, when given, a non-empty list of
+    /// distinct names from `q1` to `q14`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reason the spec is invalid.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.scale == 0 {
+            return Err("lubm generator scale must be >= 1".to_string());
+        }
+        if self.ontology.is_empty() {
+            return Err("lubm generator ontology must not be empty".to_string());
+        }
+        if let Some(qs) = &self.queries {
+            if qs.is_empty() {
+                return Err(format!(
+                    "lubm generator queries list must be non-empty if provided (omit to run all \
+                     {LUBM_QUERY_COUNT})"
+                ));
+            }
+            let mut seen = HashSet::new();
+            for q in qs {
+                if !is_valid_lubm_query_name(q) {
+                    return Err(format!(
+                        "lubm generator query '{q}' is not one of q1..q{LUBM_QUERY_COUNT}"
+                    ));
+                }
+                if !seen.insert(q) {
+                    return Err(format!("duplicate lubm query name: {q}"));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl SnapSpec {
+    /// Checks the spec, naming the first problem: exactly one of `graph` and
+    /// `url`; a `url` that is http(s) with a 64-character lowercase hex
+    /// `sha256`; no `sha256` beside a `graph`; and `queries`, when given,
+    /// non-empty and without repeats.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reason the spec is invalid.
+    pub fn validate(&self) -> Result<(), String> {
+        match (&self.graph, &self.url) {
+            | (Some(_), Some(_)) => {
+                return Err("snap generator takes `graph` or `url`, not both".to_string());
+            },
+            | (None, None) => {
+                return Err("snap generator needs `graph` or `url`".to_string());
+            },
+            | (Some(_), None) => {
+                if self.sha256.is_some() {
+                    return Err(
+                        "snap generator `sha256` is only for `url`; a named `graph` carries its \
+                         own pinned digest"
+                            .to_string(),
+                    );
+                }
+            },
+            | (None, Some(url)) => {
+                if !(url.starts_with("http://") || url.starts_with("https://")) {
+                    return Err(format!(
+                        "snap generator url '{url}' must start with http:// or https://"
+                    ));
+                }
+                match &self.sha256 {
+                    | None => {
+                        return Err("snap generator `url` requires `sha256`: the spec hash \
+                                    covers the spec, not the file"
+                            .to_string());
+                    },
+                    | Some(digest) if !is_sha256_hex(digest) => {
+                        return Err(format!(
+                            "snap generator sha256 must be 64 lowercase hex characters, got \
+                             '{digest}'"
+                        ));
+                    },
+                    | Some(_) => {},
+                }
+            },
+        }
+        if let Some(qs) = &self.queries {
+            if qs.is_empty() {
+                return Err(
+                    "snap generator queries list must be non-empty if provided (omit to run all \
+                     four)"
+                        .to_string(),
+                );
+            }
+            let mut seen = HashSet::new();
+            for q in qs {
+                if !seen.insert(*q) {
+                    return Err(format!(
+                        "snap generator query '{}' is listed twice",
+                        q.name()
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl H2oSpec {
+    /// Checks the spec, naming the first problem: the scale is at least
+    /// [`H2O_MIN_SCALE`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the reason the spec is invalid.
+    pub fn validate(&self) -> Result<(), String> {
+        let scale = self.scale;
+        if scale < H2O_MIN_SCALE {
+            return Err(format!(
+                "h2o generator scale {scale} is below the floor {H2O_MIN_SCALE}: upstream's join \
+                 data generator needs N >= 1e7, below which `small` (N / 1e6 keys) has no \
+                 left-only or right-only key"
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl JobSpec {
+    /// Checks the spec, naming the first problem: the template is one of the
+    /// 33 JOB templates.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reason the spec is invalid.
+    pub fn validate(&self) -> Result<(), String> {
+        if !JOB_TEMPLATES.contains(&self.template) {
+            return Err(format!(
+                "job generator template must be in {}..={}",
+                JOB_TEMPLATES.start(),
+                JOB_TEMPLATES.end()
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl From<WatdivSpec> for GeneratorSpec {
+    fn from(spec: WatdivSpec) -> Self { Self::Watdiv(spec) }
+}
+
+impl From<WatdivBasicSpec> for GeneratorSpec {
+    fn from(spec: WatdivBasicSpec) -> Self { Self::WatdivBasic(spec) }
+}
+
+impl From<LubmSpec> for GeneratorSpec {
+    fn from(spec: LubmSpec) -> Self { Self::Lubm(spec) }
+}
+
+impl From<SnapSpec> for GeneratorSpec {
+    fn from(spec: SnapSpec) -> Self { Self::Snap(spec) }
+}
+
+impl From<H2oSpec> for GeneratorSpec {
+    fn from(spec: H2oSpec) -> Self { Self::H2o(spec) }
+}
+
+impl From<JobSpec> for GeneratorSpec {
+    fn from(spec: JobSpec) -> Self { Self::Job(spec) }
 }
 
 /// A SNAP community graph with a pinned download (Yang & Leskovec, ICDM 2012).
@@ -594,175 +823,18 @@ impl BenchmarkDefinition {
 }
 
 fn validate_generator(bench_name: &str, spec: &GeneratorSpec) -> Result<(), BenchError> {
-    match spec {
-        | GeneratorSpec::Watdiv {
-            scale, ..
-        } => {
-            if *scale == 0 {
-                return Err(BenchError::Invalid {
-                    name: bench_name.to_string(),
-                    reason: "watdiv generator scale must be >= 1".to_string(),
-                });
-            }
-        },
-        | GeneratorSpec::WatdivBasic {
-            scale,
-        } => {
-            if *scale == 0 {
-                return Err(BenchError::Invalid {
-                    name: bench_name.to_string(),
-                    reason: "watdiv-basic generator scale must be >= 1".to_string(),
-                });
-            }
-        },
-        | GeneratorSpec::Lubm {
-            scale,
-            queries,
-            ontology,
-            ..
-        } => {
-            if *scale == 0 {
-                return Err(BenchError::Invalid {
-                    name: bench_name.to_string(),
-                    reason: "lubm generator scale must be >= 1".to_string(),
-                });
-            }
-            if ontology.is_empty() {
-                return Err(BenchError::Invalid {
-                    name: bench_name.to_string(),
-                    reason: "lubm generator ontology must not be empty".to_string(),
-                });
-            }
-            if let Some(qs) = queries {
-                if qs.is_empty() {
-                    return Err(BenchError::Invalid {
-                        name: bench_name.to_string(),
-                        reason: format!(
-                            "lubm generator queries list must be non-empty if provided (omit to \
-                             run all {LUBM_QUERY_COUNT})"
-                        ),
-                    });
-                }
-                let mut seen = HashSet::new();
-                for q in qs {
-                    if !is_valid_lubm_query_name(q) {
-                        return Err(BenchError::Invalid {
-                            name: bench_name.to_string(),
-                            reason: format!(
-                                "lubm generator query '{q}' is not one of q1..q{LUBM_QUERY_COUNT}"
-                            ),
-                        });
-                    }
-                    if !seen.insert(q) {
-                        return Err(BenchError::Invalid {
-                            name: bench_name.to_string(),
-                            reason: format!("duplicate lubm query name: {q}"),
-                        });
-                    }
-                }
-            }
-        },
-        | GeneratorSpec::Snap {
-            graph,
-            url,
-            sha256,
-            queries,
-        } => {
-            let invalid = |reason: String| BenchError::Invalid {
-                name: bench_name.to_string(),
-                reason,
-            };
-            match (graph, url) {
-                | (Some(_), Some(_)) => {
-                    return Err(invalid(
-                        "snap generator takes `graph` or `url`, not both".to_string(),
-                    ));
-                },
-                | (None, None) => {
-                    return Err(invalid("snap generator needs `graph` or `url`".to_string()));
-                },
-                | (Some(_), None) => {
-                    if sha256.is_some() {
-                        return Err(invalid(
-                            "snap generator `sha256` is only for `url`; a named `graph` carries \
-                             its own pinned digest"
-                                .to_string(),
-                        ));
-                    }
-                },
-                | (None, Some(url)) => {
-                    if !(url.starts_with("http://") || url.starts_with("https://")) {
-                        return Err(invalid(format!(
-                            "snap generator url '{url}' must start with http:// or https://"
-                        )));
-                    }
-                    match sha256 {
-                        | None => {
-                            return Err(invalid(
-                                "snap generator `url` requires `sha256`: the spec hash covers the \
-                                 spec, not the file"
-                                    .to_string(),
-                            ));
-                        },
-                        | Some(digest) if !is_sha256_hex(digest) => {
-                            return Err(invalid(format!(
-                                "snap generator sha256 must be 64 lowercase hex characters, got \
-                                 '{digest}'"
-                            )));
-                        },
-                        | Some(_) => {},
-                    }
-                },
-            }
-            if let Some(qs) = queries {
-                if qs.is_empty() {
-                    return Err(invalid(
-                        "snap generator queries list must be non-empty if provided (omit to run \
-                         all four)"
-                            .to_string(),
-                    ));
-                }
-                let mut seen = HashSet::new();
-                for q in qs {
-                    if !seen.insert(*q) {
-                        return Err(invalid(format!(
-                            "snap generator query '{}' is listed twice",
-                            q.name()
-                        )));
-                    }
-                }
-            }
-        },
-        | GeneratorSpec::H2o {
-            scale, ..
-        } => {
-            if *scale < H2O_MIN_SCALE {
-                return Err(BenchError::Invalid {
-                    name: bench_name.to_string(),
-                    reason: format!(
-                        "h2o generator scale {scale} is below the floor {H2O_MIN_SCALE}: \
-                         upstream's join data generator needs N >= 1e7, below which `small` (N / \
-                         1e6 keys) has no left-only or right-only key"
-                    ),
-                });
-            }
-        },
-        | GeneratorSpec::Job {
-            template,
-        } => {
-            if !JOB_TEMPLATES.contains(template) {
-                return Err(BenchError::Invalid {
-                    name: bench_name.to_string(),
-                    reason: format!(
-                        "job generator template must be in {}..={}",
-                        JOB_TEMPLATES.start(),
-                        JOB_TEMPLATES.end()
-                    ),
-                });
-            }
-        },
-    }
-    Ok(())
+    let verdict = match spec {
+        | GeneratorSpec::Watdiv(spec) => spec.validate(),
+        | GeneratorSpec::WatdivBasic(spec) => spec.validate(),
+        | GeneratorSpec::Lubm(spec) => spec.validate(),
+        | GeneratorSpec::Snap(spec) => spec.validate(),
+        | GeneratorSpec::H2o(spec) => spec.validate(),
+        | GeneratorSpec::Job(spec) => spec.validate(),
+    };
+    verdict.map_err(|reason| BenchError::Invalid {
+        name: bench_name.to_string(),
+        reason,
+    })
 }
 
 /// Returns true if `digest` is a SHA-256 as the specs spell it: 64 lowercase
@@ -1172,10 +1244,10 @@ generator:
         assert!(def.relations.is_empty());
         assert!(def.queries.is_empty());
         match def.generator.as_ref().unwrap() {
-            | GeneratorSpec::Watdiv {
+            | GeneratorSpec::Watdiv(WatdivSpec {
                 scale,
                 stress,
-            } => {
+            }) => {
                 assert_eq!(*scale, 100);
                 assert_eq!(stress.query_count, 20);
             },
@@ -1195,9 +1267,9 @@ generator:
 "#;
         let def: BenchmarkDefinition = serde_yaml::from_str(yaml).unwrap();
         match def.generator.as_ref().unwrap() {
-            | GeneratorSpec::Watdiv {
+            | GeneratorSpec::Watdiv(WatdivSpec {
                 stress, ..
-            } => {
+            }) => {
                 assert_eq!(stress, &WatdivStressSpec::default());
             },
             | _ => panic!("expected watdiv"),
@@ -1221,14 +1293,14 @@ generator:
 "#;
         let def: BenchmarkDefinition = serde_yaml::from_str(yaml).unwrap();
         match def.generator.as_ref().unwrap() {
-            | GeneratorSpec::Lubm {
+            | GeneratorSpec::Lubm(LubmSpec {
                 scale,
                 seed,
                 threads,
                 start_index,
                 ontology,
                 queries,
-            } => {
+            }) => {
                 assert_eq!(*scale, 2);
                 assert_eq!(*seed, 7);
                 assert_eq!(*threads, 4);
@@ -1252,14 +1324,14 @@ generator:
 "#;
         let def: BenchmarkDefinition = serde_yaml::from_str(yaml).unwrap();
         match def.generator.as_ref().unwrap() {
-            | GeneratorSpec::Lubm {
+            | GeneratorSpec::Lubm(LubmSpec {
                 scale,
                 seed,
                 threads,
                 start_index,
                 ontology,
                 queries,
-            } => {
+            }) => {
                 assert_eq!(*scale, 1);
                 assert_eq!(*seed, 0);
                 assert_eq!(*threads, 1);
@@ -1316,14 +1388,14 @@ description: "nothing"
             description: "bad query".to_string(),
             relations: vec![],
             queries: vec![],
-            generator: Some(GeneratorSpec::Lubm {
+            generator: Some(GeneratorSpec::Lubm(LubmSpec {
                 scale: 1,
                 seed: 0,
                 threads: 1,
                 start_index: 0,
                 ontology: DEFAULT_LUBM_ONTOLOGY.to_string(),
                 queries: Some(vec!["q15".to_string()]),
-            }),
+            })),
         };
         assert!(def.validate().is_err());
     }
@@ -1335,14 +1407,14 @@ description: "nothing"
             description: "zero scale".to_string(),
             relations: vec![],
             queries: vec![],
-            generator: Some(GeneratorSpec::Lubm {
+            generator: Some(GeneratorSpec::Lubm(LubmSpec {
                 scale: 0,
                 seed: 0,
                 threads: 1,
                 start_index: 0,
                 ontology: DEFAULT_LUBM_ONTOLOGY.to_string(),
                 queries: None,
-            }),
+            })),
         };
         assert!(def.validate().is_err());
     }
@@ -1354,37 +1426,37 @@ description: "nothing"
             description: "zero scale".to_string(),
             relations: vec![],
             queries: vec![],
-            generator: Some(GeneratorSpec::Watdiv {
+            generator: Some(GeneratorSpec::Watdiv(WatdivSpec {
                 scale: 0,
                 stress: WatdivStressSpec::default(),
-            }),
+            })),
         };
         assert!(def.validate().is_err());
     }
 
     #[test]
     fn spec_hash_is_deterministic() {
-        let a = GeneratorSpec::Watdiv {
+        let a = GeneratorSpec::Watdiv(WatdivSpec {
             scale: 10,
             stress: WatdivStressSpec::default(),
-        };
-        let b = GeneratorSpec::Watdiv {
+        });
+        let b = GeneratorSpec::Watdiv(WatdivSpec {
             scale: 10,
             stress: WatdivStressSpec::default(),
-        };
+        });
         assert_eq!(a.spec_hash(), b.spec_hash());
     }
 
     #[test]
     fn spec_hash_differs_on_param_change() {
-        let a = GeneratorSpec::Watdiv {
+        let a = GeneratorSpec::Watdiv(WatdivSpec {
             scale: 10,
             stress: WatdivStressSpec::default(),
-        };
-        let b = GeneratorSpec::Watdiv {
+        });
+        let b = GeneratorSpec::Watdiv(WatdivSpec {
             scale: 20,
             stress: WatdivStressSpec::default(),
-        };
+        });
         assert_ne!(a.spec_hash(), b.spec_hash());
     }
 
@@ -1426,14 +1498,14 @@ description: "nothing"
                 description: "x".to_string(),
                 relations: vec![],
                 queries: vec![],
-                generator: Some(GeneratorSpec::Lubm {
+                generator: Some(GeneratorSpec::Lubm(LubmSpec {
                     scale: 1,
                     seed: 0,
                     threads: 1,
                     start_index: 0,
                     ontology: DEFAULT_LUBM_ONTOLOGY.to_string(),
                     queries: Some(vec![bad.to_string()]),
-                }),
+                })),
             };
             assert!(
                 def.validate().is_err(),
@@ -1454,51 +1526,51 @@ generator:
         let def: BenchmarkDefinition = serde_yaml::from_str(yaml).unwrap();
         def.validate().unwrap();
         match def.generator.as_ref().unwrap() {
-            | GeneratorSpec::WatdivBasic {
+            | GeneratorSpec::WatdivBasic(WatdivBasicSpec {
                 scale,
-            } => assert_eq!(*scale, 10),
+            }) => assert_eq!(*scale, 10),
             | other => panic!("expected WatdivBasic, got {other:?}"),
         }
     }
 
     #[test]
     fn watdiv_basic_scale_zero_is_invalid() {
-        let spec = GeneratorSpec::WatdivBasic {
+        let spec = GeneratorSpec::WatdivBasic(WatdivBasicSpec {
             scale: 0,
-        };
+        });
         assert!(validate_generator("b", &spec).is_err());
     }
 
     #[test]
     fn watdiv_basic_spec_hash_differs_from_watdiv() {
-        let basic = GeneratorSpec::WatdivBasic {
+        let basic = GeneratorSpec::WatdivBasic(WatdivBasicSpec {
             scale: 10,
-        };
-        let stress = GeneratorSpec::Watdiv {
+        });
+        let stress = GeneratorSpec::Watdiv(WatdivSpec {
             scale: 10,
             stress: WatdivStressSpec::default(),
-        };
+        });
         assert_ne!(basic.spec_hash(), stress.spec_hash());
     }
 
     #[test]
     fn spec_hash_distinguishes_lubm_query_subset() {
-        let a = GeneratorSpec::Lubm {
+        let a = GeneratorSpec::Lubm(LubmSpec {
             scale: 1,
             seed: 0,
             threads: 1,
             start_index: 0,
             ontology: DEFAULT_LUBM_ONTOLOGY.to_string(),
             queries: None,
-        };
-        let b = GeneratorSpec::Lubm {
+        });
+        let b = GeneratorSpec::Lubm(LubmSpec {
             scale: 1,
             seed: 0,
             threads: 1,
             start_index: 0,
             ontology: DEFAULT_LUBM_ONTOLOGY.to_string(),
             queries: Some(vec!["q1".to_string(), "q2".to_string()]),
-        };
+        });
         assert_ne!(a.spec_hash(), b.spec_hash());
     }
 
@@ -1515,9 +1587,9 @@ generator:
         def.validate().unwrap();
         assert_eq!(
             def.generator,
-            Some(GeneratorSpec::Job {
+            Some(GeneratorSpec::Job(JobSpec {
                 template: 6
-            })
+            }))
         );
     }
 
@@ -1546,9 +1618,9 @@ generator:
     #[test]
     fn job_template_out_of_range_is_rejected() {
         for template in [0u8, 34, 255] {
-            let spec = GeneratorSpec::Job {
+            let spec = GeneratorSpec::Job(JobSpec {
                 template,
-            };
+            });
             let message = validate_generator("job-x", &spec).unwrap_err().to_string();
             assert!(
                 message.contains("job generator template must be in 1..=33"),
@@ -1556,27 +1628,27 @@ generator:
             );
         }
         for template in [1u8, 17, 33] {
-            let spec = GeneratorSpec::Job {
+            let spec = GeneratorSpec::Job(JobSpec {
                 template,
-            };
+            });
             assert!(validate_generator("job-x", &spec).is_ok(), "{template}");
         }
     }
 
     #[test]
     fn job_spec_hash_changes_with_template() {
-        let one = GeneratorSpec::Job {
+        let one = GeneratorSpec::Job(JobSpec {
             template: 1,
-        };
-        let two = GeneratorSpec::Job {
+        });
+        let two = GeneratorSpec::Job(JobSpec {
             template: 2,
-        };
+        });
         assert_ne!(one.spec_hash(), two.spec_hash());
         assert_eq!(
             one.spec_hash(),
-            GeneratorSpec::Job {
+            GeneratorSpec::Job(JobSpec {
                 template: 1
-            }
+            })
             .spec_hash()
         );
     }
@@ -1718,12 +1790,12 @@ generator:
         graph: Option<SnapGraph>, url: Option<&str>, sha256: Option<&str>,
         queries: Option<Vec<SnapQuery>>,
     ) -> GeneratorSpec {
-        GeneratorSpec::Snap {
+        GeneratorSpec::Snap(SnapSpec {
             graph,
             url: url.map(str::to_string),
             sha256: sha256.map(str::to_string),
             queries,
-        }
+        })
     }
 
     /// The reason `validate_generator` rejects `spec` with; `spec` must be
@@ -1907,24 +1979,24 @@ generator:
         // A spec hashes the same twice, and a snap spec never hashes as a
         // spec of another kind.
         assert_eq!(specs[0].spec_hash(), specs[0].clone().spec_hash());
-        let lubm = GeneratorSpec::Lubm {
+        let lubm = GeneratorSpec::Lubm(LubmSpec {
             scale: 1,
             seed: 0,
             threads: 1,
             start_index: 0,
             ontology: DEFAULT_LUBM_ONTOLOGY.to_string(),
             queries: None,
-        };
+        });
         assert!(!hashes.contains(&lubm.spec_hash()));
     }
 
     /// A `GeneratorSpec::H2o` with exactly the fields given.
     fn h2o(scale: u32, seed: u32, order: H2oOrder) -> GeneratorSpec {
-        GeneratorSpec::H2o {
+        GeneratorSpec::H2o(H2oSpec {
             scale,
             seed,
             order,
-        }
+        })
     }
 
     /// The reason `validate_generator` rejects `spec` with; `spec` must be
@@ -2049,9 +2121,9 @@ generator:
                 .unwrap_or_else(|error| panic!("{name}: {error}"));
             assert_eq!(
                 def.generator,
-                Some(GeneratorSpec::Job {
+                Some(GeneratorSpec::Job(JobSpec {
                     template
-                }),
+                })),
                 "{name} must declare its own template"
             );
         }
@@ -2061,6 +2133,171 @@ generator:
             .filter(|file| file.starts_with("job-") && file.ends_with(".yml"))
             .count();
         assert_eq!(committed, 33);
+    }
+
+    /// The spec structs carry what the struct variants carried: the same
+    /// reasons, the same YAML. (`kermit-bench/tests/spec_hashes.rs` pins the
+    /// committed specs' hashes; this checks the shapes it cannot reach.)
+    #[test]
+    fn each_spec_struct_validates_with_its_old_reason() {
+        let watdiv = WatdivSpec {
+            scale: 0,
+            stress: WatdivStressSpec::default(),
+        };
+        assert_eq!(
+            watdiv.validate().unwrap_err(),
+            "watdiv generator scale must be >= 1"
+        );
+        assert_eq!(
+            WatdivBasicSpec {
+                scale: 0
+            }
+            .validate()
+            .unwrap_err(),
+            "watdiv-basic generator scale must be >= 1"
+        );
+        let lubm = LubmSpec {
+            scale: 1,
+            seed: 0,
+            threads: 1,
+            start_index: 0,
+            ontology: String::new(),
+            queries: None,
+        };
+        assert_eq!(
+            lubm.validate().unwrap_err(),
+            "lubm generator ontology must not be empty"
+        );
+        let snap = SnapSpec {
+            graph: None,
+            url: None,
+            sha256: None,
+            queries: None,
+        };
+        assert_eq!(
+            snap.validate().unwrap_err(),
+            "snap generator needs `graph` or `url`"
+        );
+        let h2o = H2oSpec {
+            scale: 9_999_999,
+            seed: 108,
+            order: H2oOrder::Shuffled,
+        };
+        assert!(h2o
+            .validate()
+            .unwrap_err()
+            .starts_with("h2o generator scale 9999999 is below the floor 10000000: "));
+        assert_eq!(
+            JobSpec {
+                template: 34
+            }
+            .validate()
+            .unwrap_err(),
+            "job generator template must be in 1..=33"
+        );
+
+        // The accepted forms, so each rejection above is one field away from a
+        // spec that passes.
+        assert!(WatdivSpec {
+            scale: 1,
+            ..watdiv.clone()
+        }
+        .validate()
+        .is_ok());
+        assert!(WatdivBasicSpec {
+            scale: 1
+        }
+        .validate()
+        .is_ok());
+        assert!(LubmSpec {
+            ontology: DEFAULT_LUBM_ONTOLOGY.to_string(),
+            ..lubm
+        }
+        .validate()
+        .is_ok());
+        assert!(SnapSpec {
+            graph: Some(SnapGraph::ComAmazon),
+            ..snap
+        }
+        .validate()
+        .is_ok());
+        assert!(H2oSpec {
+            scale: H2O_MIN_SCALE,
+            ..h2o
+        }
+        .validate()
+        .is_ok());
+        assert!(JobSpec {
+            template: 33
+        }
+        .validate()
+        .is_ok());
+
+        // `validate_generator` wraps the reason with the benchmark's name.
+        match validate_generator("w", &GeneratorSpec::from(watdiv)).unwrap_err() {
+            | BenchError::Invalid {
+                name,
+                reason,
+            } => {
+                assert_eq!(name, "w");
+                assert_eq!(reason, "watdiv generator scale must be >= 1");
+            },
+            | other => panic!("expected Invalid, got {other:?}"),
+        }
+    }
+
+    /// An internally tagged newtype variant serializes as the struct variant
+    /// did: the tag, then the fields in declaration order. `spec_hash` is the
+    /// hash of this text.
+    #[test]
+    fn newtype_variants_serialize_as_the_struct_variants_did() {
+        let job = GeneratorSpec::from(JobSpec {
+            template: 6,
+        });
+        assert_eq!(
+            serde_yaml::to_string(&job).unwrap(),
+            "kind: job\ntemplate: 6\n"
+        );
+        let basic = GeneratorSpec::from(WatdivBasicSpec {
+            scale: 10,
+        });
+        assert_eq!(
+            serde_yaml::to_string(&basic).unwrap(),
+            "kind: watdiv-basic\nscale: 10\n"
+        );
+        let h2o = GeneratorSpec::from(H2oSpec {
+            scale: 10_000_000,
+            seed: 108,
+            order: H2oOrder::Shuffled,
+        });
+        assert_eq!(
+            serde_yaml::to_string(&h2o).unwrap(),
+            "kind: h2o\nscale: 10000000\nseed: 108\norder: shuffled\n"
+        );
+        // Every kind survives a round trip through its own YAML, and `From`
+        // builds the variant that parsing builds.
+        let lubm = GeneratorSpec::from(LubmSpec {
+            scale: 2,
+            seed: 7,
+            threads: 4,
+            start_index: 1,
+            ontology: "http://example.com/onto".to_string(),
+            queries: Some(vec!["q1".to_string(), "q14".to_string()]),
+        });
+        let watdiv = GeneratorSpec::from(WatdivSpec {
+            scale: 3,
+            stress: WatdivStressSpec::default(),
+        });
+        let snap = GeneratorSpec::from(SnapSpec {
+            graph: Some(SnapGraph::ComDblp),
+            url: None,
+            sha256: None,
+            queries: Some(vec![SnapQuery::Path3]),
+        });
+        for spec in [job, basic, h2o, lubm, watdiv, snap] {
+            let yaml = serde_yaml::to_string(&spec).unwrap();
+            assert_eq!(serde_yaml::from_str::<GeneratorSpec>(&yaml).unwrap(), spec);
+        }
     }
 
     /// Pins the encoding against the NIST SHA-256 vector for `"abc"`. The

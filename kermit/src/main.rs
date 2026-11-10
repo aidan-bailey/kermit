@@ -1340,10 +1340,13 @@ mod tests {
     #[test]
     fn status_not_generated_when_no_meta() {
         let dir = tempfile::tempdir().unwrap();
-        let def = make_generator_def("watdiv-x", kermit_bench::GeneratorSpec::Watdiv {
-            scale: 1,
-            stress: kermit_bench::WatdivStressSpec::default(),
-        });
+        let def = make_generator_def(
+            "watdiv-x",
+            kermit_bench::GeneratorSpec::Watdiv(kermit_bench::WatdivSpec {
+                scale: 1,
+                stress: kermit_bench::WatdivStressSpec::default(),
+            }),
+        );
         assert_eq!(
             describe_benchmark_status(&def, Some(&def), dir.path()),
             "not generated"
@@ -1353,10 +1356,10 @@ mod tests {
     #[test]
     fn status_cached_when_meta_hash_matches() {
         let dir = tempfile::tempdir().unwrap();
-        let spec = kermit_bench::GeneratorSpec::Watdiv {
+        let spec = kermit_bench::GeneratorSpec::Watdiv(kermit_bench::WatdivSpec {
             scale: 1,
             stress: kermit_bench::WatdivStressSpec::default(),
-        };
+        });
         let hash = spec.spec_hash();
         let subdir = dir.path().join("watdiv-cached");
         fs::create_dir_all(&subdir).unwrap();
@@ -1392,10 +1395,13 @@ mod tests {
             .to_string(),
         )
         .unwrap();
-        let def = make_generator_def("watdiv-stale", kermit_bench::GeneratorSpec::Watdiv {
-            scale: 7,
-            stress: kermit_bench::WatdivStressSpec::default(),
-        });
+        let def = make_generator_def(
+            "watdiv-stale",
+            kermit_bench::GeneratorSpec::Watdiv(kermit_bench::WatdivSpec {
+                scale: 7,
+                stress: kermit_bench::WatdivStressSpec::default(),
+            }),
+        );
         assert_eq!(
             describe_benchmark_status(&def, Some(&def), dir.path()),
             "stale"
@@ -1412,10 +1418,13 @@ mod tests {
             serde_json::json!({"schema_version": 1, "kind": "watdiv-onthefly"}).to_string(),
         )
         .unwrap();
-        let def = make_generator_def("watdiv-legacy", kermit_bench::GeneratorSpec::Watdiv {
-            scale: 1,
-            stress: kermit_bench::WatdivStressSpec::default(),
-        });
+        let def = make_generator_def(
+            "watdiv-legacy",
+            kermit_bench::GeneratorSpec::Watdiv(kermit_bench::WatdivSpec {
+                scale: 1,
+                stress: kermit_bench::WatdivStressSpec::default(),
+            }),
+        );
         assert_eq!(
             describe_benchmark_status(&def, Some(&def), dir.path()),
             "stale"
@@ -1424,14 +1433,14 @@ mod tests {
 
     fn lubm_status(schema_version: u32) -> &'static str {
         let dir = tempfile::tempdir().unwrap();
-        let spec = kermit_bench::GeneratorSpec::Lubm {
+        let spec = kermit_bench::GeneratorSpec::Lubm(kermit_bench::LubmSpec {
             scale: 1,
             seed: 0,
             threads: 1,
             start_index: 0,
             ontology: kermit_rdf::lubm::driver::DEFAULT_ONTOLOGY_IRI.to_string(),
             queries: None,
-        };
+        });
         let subdir = dir.path().join("lubm-x");
         fs::create_dir_all(&subdir).unwrap();
         fs::write(
@@ -1454,10 +1463,10 @@ mod tests {
     #[test]
     fn status_stale_for_watdiv_cache_before_injective_variable_mapping() {
         let dir = tempfile::tempdir().unwrap();
-        let spec = kermit_bench::GeneratorSpec::Watdiv {
+        let spec = kermit_bench::GeneratorSpec::Watdiv(kermit_bench::WatdivSpec {
             scale: 1,
             stress: kermit_bench::WatdivStressSpec::default(),
-        };
+        });
         let subdir = dir.path().join("watdiv-old");
         fs::create_dir_all(&subdir).unwrap();
         fs::write(
@@ -1578,10 +1587,10 @@ mod tests {
     #[test]
     fn status_uses_workspace_generator_when_merged_def_drops_it() {
         let dir = tempfile::tempdir().unwrap();
-        let spec = kermit_bench::GeneratorSpec::Watdiv {
+        let spec = kermit_bench::GeneratorSpec::Watdiv(kermit_bench::WatdivSpec {
             scale: 3,
             stress: kermit_bench::WatdivStressSpec::default(),
-        };
+        });
         let hash = spec.spec_hash();
 
         // Simulate the post-merge state: the cache-side YAML is loaded

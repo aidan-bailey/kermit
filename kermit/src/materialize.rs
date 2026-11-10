@@ -25,8 +25,8 @@
 
 use {
     kermit_bench::{
-        BenchError, BenchmarkDefinition, GeneratorSpec, H2oOrder, SnapGraph, SnapQuery,
-        WatdivStressSpec,
+        BenchError, BenchmarkDefinition, GeneratorSpec, H2oOrder, H2oSpec, JobSpec, LubmSpec,
+        SnapGraph, SnapQuery, SnapSpec, WatdivBasicSpec, WatdivSpec, WatdivStressSpec,
     },
     kermit_generate::{
         h2o::{H2oGenerator, KeyPlan},
@@ -279,21 +279,21 @@ fn dispatch(
     spec: &GeneratorSpec, bench_name: &str, out_dir: &Path, spec_hash: &str,
 ) -> anyhow::Result<()> {
     match spec {
-        | GeneratorSpec::Watdiv {
+        | GeneratorSpec::Watdiv(WatdivSpec {
             scale,
             stress,
-        } => run_watdiv(*scale, stress, bench_name, out_dir, spec_hash),
-        | GeneratorSpec::WatdivBasic {
+        }) => run_watdiv(*scale, stress, bench_name, out_dir, spec_hash),
+        | GeneratorSpec::WatdivBasic(WatdivBasicSpec {
             scale,
-        } => run_watdiv_basic(*scale, bench_name, out_dir, spec_hash),
-        | GeneratorSpec::Lubm {
+        }) => run_watdiv_basic(*scale, bench_name, out_dir, spec_hash),
+        | GeneratorSpec::Lubm(LubmSpec {
             scale,
             seed,
             threads,
             start_index,
             ontology,
             queries,
-        } => run_lubm(
+        }) => run_lubm(
             *scale,
             *seed,
             *threads,
@@ -304,12 +304,12 @@ fn dispatch(
             out_dir,
             spec_hash,
         ),
-        | GeneratorSpec::Snap {
+        | GeneratorSpec::Snap(SnapSpec {
             graph,
             url,
             sha256,
             queries,
-        } => run_snap(
+        }) => run_snap(
             *graph,
             url.as_deref(),
             sha256.as_deref(),
@@ -318,14 +318,14 @@ fn dispatch(
             out_dir,
             spec_hash,
         ),
-        | GeneratorSpec::H2o {
+        | GeneratorSpec::H2o(H2oSpec {
             scale,
             seed,
             order,
-        } => run_h2o(*scale, *seed, *order, bench_name, out_dir, spec_hash),
-        | GeneratorSpec::Job {
+        }) => run_h2o(*scale, *seed, *order, bench_name, out_dir, spec_hash),
+        | GeneratorSpec::Job(JobSpec {
             template,
-        } => run_job(*template, bench_name, out_dir, spec_hash),
+        }) => run_job(*template, bench_name, out_dir, spec_hash),
     }
 }
 
@@ -590,10 +590,10 @@ queries:
     #[test]
     fn cache_hit_loads_cached_yaml() {
         let dir = tempfile::tempdir().unwrap();
-        let spec = GeneratorSpec::Watdiv {
+        let spec = GeneratorSpec::Watdiv(WatdivSpec {
             scale: 5,
             stress: WatdivStressSpec::default(),
-        };
+        });
         let hash = spec.spec_hash();
         let subdir = dir.path().join("cached-bench");
         write_meta_and_yaml(&subdir, Some(&hash));
@@ -626,10 +626,10 @@ queries:
             description: "x".to_string(),
             relations: vec![],
             queries: vec![],
-            generator: Some(GeneratorSpec::Watdiv {
+            generator: Some(GeneratorSpec::Watdiv(WatdivSpec {
                 scale: 5,
                 stress: WatdivStressSpec::default(),
-            }),
+            })),
         };
         let err = materialize(def, dir.path(), false).unwrap_err();
         match err {
@@ -659,24 +659,24 @@ queries:
             description: "x".to_string(),
             relations: vec![],
             queries: vec![],
-            generator: Some(GeneratorSpec::Watdiv {
+            generator: Some(GeneratorSpec::Watdiv(WatdivSpec {
                 scale: 5,
                 stress: WatdivStressSpec::default(),
-            }),
+            })),
         };
         let err = materialize(def, dir.path(), false).unwrap_err();
         assert!(matches!(err, BenchError::SpecDrift { .. }));
     }
 
     fn lubm_spec() -> GeneratorSpec {
-        GeneratorSpec::Lubm {
+        GeneratorSpec::Lubm(LubmSpec {
             scale: 1,
             seed: 0,
             threads: 1,
             start_index: 0,
             ontology: kermit_rdf::lubm::driver::DEFAULT_ONTOLOGY_IRI.to_string(),
             queries: None,
-        }
+        })
     }
 
     /// A LUBM cache whose `meta.json` matches [`lubm_spec`] and was written
@@ -795,9 +795,9 @@ queries:
             description: "x".to_string(),
             relations: vec![],
             queries: vec![],
-            generator: Some(GeneratorSpec::Job {
+            generator: Some(GeneratorSpec::Job(JobSpec {
                 template,
-            }),
+            })),
         }
     }
 
@@ -813,7 +813,7 @@ queries:
         let meta = serde_json::json!({
             "schema_version": kermit_rdf::generator::META_SCHEMA_VERSION,
             "kind": "job",
-            "spec_hash": GeneratorSpec::Job { template: 6 }.spec_hash(),
+            "spec_hash": GeneratorSpec::Job(JobSpec { template: 6 }).spec_hash(),
         });
         fs::write(subdir.join("meta.json"), meta.to_string()).unwrap();
 
@@ -963,11 +963,11 @@ queries:
     #[test]
     fn h2o_cache_misses_hits_drifts_and_regenerates() {
         fn spec(seed: u32, order: H2oOrder) -> GeneratorSpec {
-            GeneratorSpec::H2o {
+            GeneratorSpec::H2o(H2oSpec {
                 scale: 1_000_000,
                 seed,
                 order,
-            }
+            })
         }
         fn definition(spec: GeneratorSpec) -> BenchmarkDefinition {
             BenchmarkDefinition {

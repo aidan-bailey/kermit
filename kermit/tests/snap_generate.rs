@@ -37,7 +37,7 @@ use {
     kermit_algos::{HashTriejoin, JoinQuery, LeapfrogTriejoin, Optimiser, Planner},
     kermit_bench::{
         cache::sha256_hex, discovery::load_benchmark, BenchmarkDefinition, GeneratorSpec,
-        SnapGraph, SnapQuery,
+        SnapGraph, SnapQuery, SnapSpec,
     },
     kermit_ds::{
         read_parquet, Cardinality, ColumnTrie, GallopingSeek, HashTrie, Relation, TreeTrie,
@@ -184,12 +184,12 @@ fn committed_yamls_declare_their_named_graph() {
         let def = load_benchmark(root, name).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(
             def.generator,
-            Some(GeneratorSpec::Snap {
+            Some(GeneratorSpec::Snap(SnapSpec {
                 graph: Some(graph),
                 url: None,
                 sha256: None,
                 queries: None,
-            }),
+            })),
             "{name}"
         );
         assert!(
