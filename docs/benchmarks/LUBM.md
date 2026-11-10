@@ -22,6 +22,7 @@ kermit bench gen lubm --scale N --tag STR \
     [--threads N=1] \
     [--lubm-jar PATH | env KERMIT_LUBM_JAR] \
     [--ontology URL] \
+    [--queries q1,q2,...] \
     [--output-dir PATH]
 ```
 
@@ -38,6 +39,7 @@ against committed YAMLs at runtime.
 | `--threads` | `1` | Single-threaded by default for byte-level reproducibility |
 | `--lubm-jar` | vendored | Override path to `lubm-uba.jar`; also reads `KERMIT_LUBM_JAR` |
 | `--ontology` | canonical Univ-Bench URL | Base IRI for generated entity URIs |
+| `--queries` | all 14 | Comma-separated subset to emit (`q2,q9`), the YAML `queries:` key; an unknown name fails with `unknown LUBM query: {name}` |
 | `--output-dir` | `~/.cache/kermit/benchmarks` | Custom output dirs are NOT auto-discovered by `bench list/fetch/run` |
 
 End-to-end runtime for LUBM(1, 0) is ~5 s (jar generation ~0.9 s, entailment

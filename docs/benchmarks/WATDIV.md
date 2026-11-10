@@ -106,7 +106,7 @@ kermit bench gen watdiv --scale N --tag STR \
     [--allow-join-vertex] \
     [--watdiv-bin PATH | env KERMIT_WATDIV_BIN] \
     [--output-dir PATH] \
-    [--no-bwrap]
+    [--no-bwrap | env KERMIT_NO_BWRAP]
 ```
 
 | Flag | Default | Notes |
@@ -119,7 +119,7 @@ kermit bench gen watdiv --scale N --tag STR \
 | `--allow-join-vertex` | false | Permit join-vertex shapes in stress templates |
 | `--watdiv-bin` | vendored | Override path to the watdiv binary; also reads `KERMIT_WATDIV_BIN` |
 | `--output-dir` | `~/.cache/kermit/benchmarks` | Custom output dirs are NOT auto-discovered by `bench list/fetch/run` |
-| `--no-bwrap` | false | Skip the bubblewrap sandbox; requires host `/usr/share/dict/words` |
+| `--no-bwrap` | false | Skip the bubblewrap sandbox; requires host `/usr/share/dict/words`; also reads `KERMIT_NO_BWRAP` (unset, `0`, `false`, `no`, `off` or empty keep the sandbox; anything else skips it) |
 
 Of the four stress flags, only `--max-query-size` and `--query-count` are
 currently forwarded to the vendored binary and shape the workload;
@@ -130,6 +130,13 @@ vendored binary has no matching flag yet). Their semantics are described in
 
 End-to-end runtime is dominated by query generation; SF=100 with default
 stress params completes in roughly 30 s on a developer laptop.
+
+`kermit bench gen watdiv-basic --scale N --tag STR` does the same for the Basic
+Testing workload, the 20 fixed L/S/F/C templates of `benchmarks/watdiv-basic.yml`,
+and writes `watdiv-basic-{N}-{tag}`. It takes `--scale` (≥ 1), `--tag`,
+`--watdiv-bin` (also `KERMIT_WATDIV_BIN`), `--output-dir` and `--no-bwrap` (also
+`KERMIT_NO_BWRAP`), with the meanings above, and none of the four stress flags:
+the templates are fixed.
 
 ### Declarative YAML spec (commit-and-run)
 
@@ -363,7 +370,9 @@ exist. The simpler `--bind <words> /usr/share/dict/words` recipe fails
 there because bwrap can't `mkdir` under a host-RO `/usr/`.
 
 `--no-bwrap` skips the sandbox entirely and requires the host to provide
-`/usr/share/dict/words` directly. Useful in tightly-sandboxed CI runners
+`/usr/share/dict/words` directly; `KERMIT_NO_BWRAP` does the same on both
+paths (`bench gen` and the regeneration `bench run` starts), as a boolean
+(unset, `0`, `false`, `no`, `off` or empty keep the sandbox). Useful in tightly-sandboxed CI runners
 where bwrap itself isn't available; failures manifest as the binary aborting
 on missing files.
 
