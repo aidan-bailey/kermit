@@ -66,12 +66,15 @@ pub(crate) mod testing {
     thread_local! {
         static LOG: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
         static FAIL_PREFLIGHT: Cell<bool> = const { Cell::new(false) };
+        static NAME_IS_TAG: Cell<bool> = const { Cell::new(false) };
     }
 
-    /// Clears this thread's log and makes `preflight` succeed again.
+    /// Clears this thread's log, makes `preflight` succeed again and
+    /// `bench_name` return `probe-{tag}` again.
     pub(crate) fn reset() {
         LOG.with_borrow_mut(Vec::clear);
         FAIL_PREFLIGHT.set(false);
+        NAME_IS_TAG.set(false);
     }
 
     /// Appends `step` to this thread's log.
@@ -85,6 +88,10 @@ pub(crate) mod testing {
     /// Makes `Probe::preflight` fail until the next [`reset`].
     pub(crate) fn fail_preflight() { FAIL_PREFLIGHT.set(true); }
 
+    /// Makes `Probe::bench_name` return the tag itself until the next
+    /// [`reset`], so a test can name a benchmark a workspace YAML uses.
+    pub(crate) fn name_is_tag() { NAME_IS_TAG.set(true); }
+
     /// A valid spec (H2O's floor, seed and order).
     pub(crate) fn spec() -> H2oSpec {
         H2oSpec {
@@ -94,8 +101,8 @@ pub(crate) mod testing {
         }
     }
 
-    /// The recording kind: `bench_name` is `probe-{tag}`, `preflight` and
-    /// `generate` log themselves.
+    /// The recording kind: `bench_name` is `probe-{tag}` (the tag itself
+    /// after [`name_is_tag`]), `preflight` and `generate` log themselves.
     pub(crate) struct Probe;
 
     impl BenchmarkKind for Probe {
@@ -106,7 +113,11 @@ pub(crate) mod testing {
         const KIND: &'static str = "probe";
 
         fn bench_name(_spec: &H2oSpec, tag: &str) -> anyhow::Result<String> {
-            Ok(format!("probe-{tag}"))
+            Ok(if NAME_IS_TAG.get() {
+                tag.to_string()
+            } else {
+                format!("probe-{tag}")
+            })
         }
 
         fn preflight(_spec: &H2oSpec, _tools: NoTools) -> anyhow::Result<()> {

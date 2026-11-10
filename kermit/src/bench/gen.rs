@@ -909,6 +909,24 @@ mod tests {
         assert_eq!(std::fs::read_dir(parent.path()).unwrap().count(), 0);
     }
 
+    /// A name a workspace YAML uses is refused before `preflight` runs and
+    /// before any directory exists: the log is empty and nothing is created.
+    #[test]
+    fn gen_refuses_a_workspace_name_before_preflight() {
+        testing::reset();
+        testing::name_is_tag();
+        let parent = tempfile::tempdir().unwrap();
+        let err =
+            gen::<Probe>(testing::spec(), NoTools {}, probe_target(&parent, "h2o")).unwrap_err();
+        assert!(
+            err.to_string().contains("already exists in the workspace"),
+            "{err:#}"
+        );
+        assert!(testing::take_log().is_empty());
+        assert_eq!(std::fs::read_dir(parent.path()).unwrap().count(), 0);
+        testing::reset();
+    }
+
     /// A tag that makes a workspace benchmark's name is refused with the
     /// message `GenTarget::prepare` used to give; another tag is not.
     #[test]
