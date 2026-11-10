@@ -18,7 +18,7 @@ use {
     std::path::PathBuf,
 };
 
-/// Output flags shared by every non-RDF `bench gen <kind>` (D15).
+/// Output flags shared by every `bench gen <kind>`: `--tag` and `--output-dir`.
 #[derive(clap::Args)]
 pub(crate) struct GenTarget {
     /// Tag appended to the benchmark name; pick a value that won't
