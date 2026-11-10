@@ -301,7 +301,8 @@ const KIND_FORMS: &[KindForms] = &[
 ];
 
 /// One spec with every optional key present and non-default, as the text
-/// under `generator:`. `job` has no optional key, so its bare form covers it.
+/// under `generator:`. `watdiv-basic` and `job` have no optional key, so their
+/// bare forms cover them.
 /// SNAP's `graph` conflicts with `url` and `sha256`, so it has two forms.
 const FULLY_POPULATED: &[(&str, &str)] = &[
     (
