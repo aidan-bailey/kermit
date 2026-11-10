@@ -18,14 +18,14 @@
 //! On a cache hit (matching `spec_hash`), [`materialize`] loads the
 //! cache-side `benchmark.yml` and returns it. On drift it errors with
 //! [`BenchError::SpecDrift`] unless `force` is set, in which case the
-//! cache subdir is wiped (through the kind's `clear`, after its preflight has
-//! passed) and the pipeline re-runs. A cache whose spec matches
-//! but whose pipeline has since changed its output for that spec
+//! cache subdir is wiped (through `materialize`'s own `clear` closure, after
+//! the kind's preflight has passed) and the pipeline re-runs. A cache whose
+//! spec matches but whose pipeline has since changed its output for that spec
 //! ([`MetaHeader::outdated_reason`], e.g. LUBM before issue #74) is handled
 //! the same way, with [`BenchError::OutdatedCache`].
 
 use {
-    crate::kinds::{tools_from_env, BenchmarkKind, H2o, Lubm, Watdiv, WatdivBasic},
+    crate::kinds::{tools_from_env, BenchmarkKind, H2o, Job, Lubm, Snap, Watdiv, WatdivBasic},
     anyhow::Context,
     kermit_bench::{BenchError, BenchmarkDefinition, GeneratorSpec},
     kermit_rdf::generator::{MetaHeader, Target},
@@ -283,9 +283,7 @@ fn read_meta_header(meta_path: &Path) -> Result<MetaHeader, BenchError> {
 /// Routes a `GeneratorSpec` to its kind, passing `spec_hash` through so it
 /// lands in the produced `meta.json`. `clear` removes a drifted or outdated
 /// cache when `materialize` decided to regenerate one (if it exists), then
-/// creates `out_dir`; a kind on the kind layer calls it after its
-/// `preflight`, an arm not yet moved calls it first and then its old
-/// `run_<kind>`.
+/// creates `out_dir`; each kind calls it after its `preflight`.
 fn dispatch(
     spec: &GeneratorSpec, clear: &dyn Fn() -> std::io::Result<()>, bench_name: &str,
     out_dir: &Path, spec_hash: &str,
@@ -301,13 +299,13 @@ fn dispatch(
             regenerate::<Lubm>(spec, clear, bench_name, out_dir, spec_hash)
         },
         | GeneratorSpec::Snap(spec) => {
-            regenerate::<crate::kinds::Snap>(spec, clear, bench_name, out_dir, spec_hash)
+            regenerate::<Snap>(spec, clear, bench_name, out_dir, spec_hash)
         },
         | GeneratorSpec::H2o(spec) => {
             regenerate::<H2o>(spec, clear, bench_name, out_dir, spec_hash)
         },
         | GeneratorSpec::Job(spec) => {
-            regenerate::<crate::kinds::Job>(spec, clear, bench_name, out_dir, spec_hash)
+            regenerate::<Job>(spec, clear, bench_name, out_dir, spec_hash)
         },
     }
 }
@@ -336,20 +334,12 @@ fn regenerate<K: BenchmarkKind>(
 /// arm is named, so a new `GeneratorSpec` variant fails to compile here.
 pub(crate) fn kind_name(spec: &GeneratorSpec) -> &'static str {
     match spec {
-        | GeneratorSpec::Watdiv {
-            ..
-        } => Watdiv::KIND,
-        | GeneratorSpec::WatdivBasic {
-            ..
-        } => WatdivBasic::KIND,
-        | GeneratorSpec::Lubm(_) => <Lubm as BenchmarkKind>::KIND,
-        | GeneratorSpec::Snap {
-            ..
-        } => crate::kinds::Snap::KIND,
+        | GeneratorSpec::Watdiv(_) => Watdiv::KIND,
+        | GeneratorSpec::WatdivBasic(_) => WatdivBasic::KIND,
+        | GeneratorSpec::Lubm(_) => Lubm::KIND,
+        | GeneratorSpec::Snap(_) => Snap::KIND,
         | GeneratorSpec::H2o(_) => H2o::KIND,
-        | GeneratorSpec::Job {
-            ..
-        } => crate::kinds::Job::KIND,
+        | GeneratorSpec::Job(_) => Job::KIND,
     }
 }
 
