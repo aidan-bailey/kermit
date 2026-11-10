@@ -65,75 +65,6 @@ impl GenTarget {
     }
 }
 
-/// The CLI spelling of `kermit_bench::SnapGraph`. kermit-bench has no clap
-/// dependency, so the binary declares its own `ValueEnum` and maps it across;
-/// `snap_clap_names_match_the_spec_names` pins that the names agree.
-// The `Com` prefix is part of the SNAP graph names (`com-amazon`), which clap
-// derives from the variant names and which must equal the spec's.
-#[allow(clippy::enum_variant_names)]
-#[derive(Clone, Copy, clap::ValueEnum)]
-pub(crate) enum SnapGraphArg {
-    /// The Amazon product co-purchasing communities (`com-amazon`)
-    ComAmazon,
-    /// The DBLP collaboration communities (`com-dblp`)
-    ComDblp,
-    /// The YouTube social communities (`com-youtube`)
-    ComYoutube,
-}
-
-impl From<SnapGraphArg> for kermit_bench::SnapGraph {
-    fn from(arg: SnapGraphArg) -> Self {
-        match arg {
-            | SnapGraphArg::ComAmazon => Self::ComAmazon,
-            | SnapGraphArg::ComDblp => Self::ComDblp,
-            | SnapGraphArg::ComYoutube => Self::ComYoutube,
-        }
-    }
-}
-
-/// The CLI spelling of `kermit_bench::SnapQuery`; see [`SnapGraphArg`].
-#[derive(Clone, Copy, clap::ValueEnum)]
-pub(crate) enum SnapQueryArg {
-    /// `edge(A, B), edge(B, C), edge(A, C)`: 6 x the triangles
-    Triangle,
-    /// The 3-step walks (vertices may repeat)
-    Path3,
-    /// The closed 4-step walks, tr(A^4)
-    Cycle4,
-    /// 24 x the 4-cliques
-    Clique4,
-}
-
-impl From<SnapQueryArg> for kermit_bench::SnapQuery {
-    fn from(arg: SnapQueryArg) -> Self {
-        match arg {
-            | SnapQueryArg::Triangle => Self::Triangle,
-            | SnapQueryArg::Path3 => Self::Path3,
-            | SnapQueryArg::Cycle4 => Self::Cycle4,
-            | SnapQueryArg::Clique4 => Self::Clique4,
-        }
-    }
-}
-
-/// The CLI spelling of `kermit_bench::H2oOrder`; see [`SnapGraphArg`].
-/// `h2o_clap_names_match_the_spec_names` pins that the names agree.
-#[derive(Clone, Copy, clap::ValueEnum)]
-pub(crate) enum H2oOrderArg {
-    /// Each relation's rows in the order they are drawn (upstream's)
-    Shuffled,
-    /// Each relation's rows sorted, the order the sorted tries build in
-    Sorted,
-}
-
-impl From<H2oOrderArg> for kermit_bench::H2oOrder {
-    fn from(arg: H2oOrderArg) -> Self {
-        match arg {
-            | H2oOrderArg::Shuffled => Self::Shuffled,
-            | H2oOrderArg::Sorted => Self::Sorted,
-        }
-    }
-}
-
 #[derive(Subcommand)]
 pub(crate) enum GenSubcommand {
     /// Generate a fresh watdiv benchmark on the fly
@@ -234,26 +165,8 @@ pub(crate) enum GenSubcommand {
 
     /// Generate a SNAP community-graph benchmark (#96)
     Snap {
-        /// A named graph with a pinned download
-        #[arg(
-            long,
-            value_enum,
-            required_unless_present = "url",
-            conflicts_with_all = ["url", "sha256"]
-        )]
-        graph: Option<SnapGraphArg>,
-
-        /// A SNAP edge-list `.gz` URL; requires --sha256
-        #[arg(long, value_name = "URL", requires = "sha256")]
-        url: Option<String>,
-
-        /// SHA-256 of the `.gz` at --url (64 lowercase hex)
-        #[arg(long, value_name = "HEX", requires = "url")]
-        sha256: Option<String>,
-
-        /// Queries to emit, comma-separated (default: all four)
-        #[arg(long, value_enum, value_delimiter = ',')]
-        queries: Vec<SnapQueryArg>,
+        #[command(flatten)]
+        spec: kermit_bench::SnapSpec,
 
         #[command(flatten)]
         target: GenTarget,
@@ -261,22 +174,8 @@ pub(crate) enum GenSubcommand {
 
     /// Generate an H2O db-benchmark join benchmark (#95)
     H2o {
-        /// N, the rows of the fact table `x` (at least 10000000, upstream's
-        /// floor)
-        #[arg(
-            long,
-            value_name = "N",
-            value_parser = clap::value_parser!(u32).range(i64::from(kermit_bench::H2O_MIN_SCALE)..)
-        )]
-        scale: u32,
-
-        /// Random seed (default: upstream's 108)
-        #[arg(long, value_name = "SEED", default_value_t = kermit_bench::DEFAULT_H2O_SEED)]
-        seed: u32,
-
-        /// Row order of every relation
-        #[arg(long, value_enum, default_value_t = H2oOrderArg::Shuffled)]
-        order: H2oOrderArg,
+        #[command(flatten)]
+        spec: kermit_bench::H2oSpec,
 
         #[command(flatten)]
         target: GenTarget,
@@ -284,10 +183,8 @@ pub(crate) enum GenSubcommand {
 
     /// Generate one Join Order Benchmark template on the fly (needs DuckDB)
     Job {
-        /// The JOB template to generate, 1-33: every variant of it (`6` is
-        /// `6a`-`6f`) becomes one query of the benchmark
-        #[arg(long, value_name = "N", required = true)]
-        template: u8,
+        #[command(flatten)]
+        spec: kermit_bench::JobSpec,
 
         #[command(flatten)]
         target: GenTarget,
@@ -340,24 +237,19 @@ pub(crate) fn run(subcommand: GenSubcommand) -> anyhow::Result<()> {
         ),
 
         | GenSubcommand::Snap {
-            graph,
-            url,
-            sha256,
-            queries,
+            spec,
             target,
-        } => run_gen_snap(graph, url, sha256, queries, target),
+        } => run_gen_snap(spec, target),
 
         | GenSubcommand::H2o {
-            scale,
-            seed,
-            order,
+            spec,
             target,
-        } => run_gen_h2o(scale, seed, order, target),
+        } => run_gen_h2o(spec, target),
 
         | GenSubcommand::Job {
-            template,
+            spec,
             target,
-        } => run_gen_job(template, target),
+        } => run_gen_job(spec, target),
     }
 }
 
@@ -543,36 +435,26 @@ fn snap_bench_name(
 /// the URL are checked once, by validating the equivalent declarative spec,
 /// before anything is downloaded. The run has no `spec_hash`, like every
 /// imperative `bench gen`.
-fn run_gen_snap(
-    graph: Option<SnapGraphArg>, url: Option<String>, sha256: Option<String>,
-    queries: Vec<SnapQueryArg>, target: GenTarget,
-) -> anyhow::Result<()> {
-    use {
-        kermit_bench::{GeneratorSpec, SnapGraph, SnapQuery, SnapSpec},
-        kermit_generate::snap::{SnapGenerator, SnapSource},
-    };
+fn run_gen_snap(spec: kermit_bench::SnapSpec, target: GenTarget) -> anyhow::Result<()> {
+    use kermit_generate::snap::{SnapGenerator, SnapSource};
 
-    let graph = graph.map(SnapGraph::from);
-    let queries: Vec<SnapQuery> = queries.into_iter().map(SnapQuery::from).collect();
-    let queries = (!queries.is_empty()).then_some(queries);
-    let spec = GeneratorSpec::Snap(SnapSpec {
-        graph,
-        url: url.clone(),
-        sha256: sha256.clone(),
-        queries: queries.clone(),
-    });
-
-    let bench_name = snap_bench_name(graph, url.as_deref(), &target.tag)?;
+    let bench_name = snap_bench_name(spec.graph, spec.url.as_deref(), &target.tag)?;
 
     BenchmarkDefinition {
         name: bench_name.clone(),
         description: String::new(),
         relations: vec![],
         queries: vec![],
-        generator: Some(spec),
+        generator: Some(spec.clone().into()),
     }
     .validate()?;
 
+    let kermit_bench::SnapSpec {
+        graph,
+        url,
+        sha256,
+        queries,
+    } = spec;
     let source = match (graph, url, sha256) {
         | (Some(g), None, None) => SnapSource::named(g),
         | (None, Some(url), Some(sha256)) => SnapSource::Remote {
@@ -609,29 +491,21 @@ fn h2o_bench_name(scale: u32, tag: &str) -> String { format!("h2o-{scale}-{tag}"
 /// The benchmark is named by [`h2o_bench_name`]. The equivalent declarative
 /// spec is validated first (the floor and the name), before anything is
 /// written. The run has no `spec_hash`, like every imperative `bench gen`.
-fn run_gen_h2o(scale: u32, seed: u32, order: H2oOrderArg, target: GenTarget) -> anyhow::Result<()> {
-    use {
-        kermit_bench::{GeneratorSpec, H2oOrder, H2oSpec},
-        kermit_generate::h2o::{H2oGenerator, KeyPlan},
-    };
+fn run_gen_h2o(spec: kermit_bench::H2oSpec, target: GenTarget) -> anyhow::Result<()> {
+    use kermit_generate::h2o::{H2oGenerator, KeyPlan};
 
-    let order = H2oOrder::from(order);
-    let bench_name = h2o_bench_name(scale, &target.tag);
+    let bench_name = h2o_bench_name(spec.scale, &target.tag);
 
     BenchmarkDefinition {
         name: bench_name.clone(),
         description: String::new(),
         relations: vec![],
         queries: vec![],
-        generator: Some(GeneratorSpec::H2o(H2oSpec {
-            scale,
-            seed,
-            order,
-        })),
+        generator: Some(spec.clone().into()),
     }
     .validate()?;
 
-    let plan = KeyPlan::for_scale(scale)?;
+    let plan = KeyPlan::for_scale(spec.scale)?;
     let out = target.prepare("h2o", &bench_name)?;
     let generator = H2oGenerator::new(
         kermit_rdf::generator::Target {
@@ -641,8 +515,8 @@ fn run_gen_h2o(scale: u32, seed: u32, order: H2oOrderArg, target: GenTarget) -> 
             spec_hash: None,
         },
         plan,
-        seed,
-        order,
+        spec.seed,
+        spec.order,
     );
     kermit_generate::run(&generator)?;
     eprintln!("h2o benchmark written to {}", out.display());
@@ -657,9 +531,10 @@ fn run_gen_h2o(scale: u32, seed: u32, order: H2oOrderArg, target: GenTarget) -> 
 /// is then refused or fails to build still leaves the empty `job-N-<tag>`
 /// output directory `GenTarget::prepare` made, as SNAP's download inside
 /// `generate` does; discovery ignores a directory without `meta.json`.
-fn run_gen_job(template: u8, target: GenTarget) -> anyhow::Result<()> {
+fn run_gen_job(spec: kermit_bench::JobSpec, target: GenTarget) -> anyhow::Result<()> {
     use kermit_generate::job::{duckdb::Duckdb, raw, JobGenerator, TEMPLATES};
 
+    let template = spec.template;
     anyhow::ensure!(
         TEMPLATES.contains(&template),
         "--template {template} is not a JOB template: the benchmark has templates {}..={}",
@@ -674,9 +549,7 @@ fn run_gen_job(template: u8, target: GenTarget) -> anyhow::Result<()> {
         description: String::new(),
         relations: vec![],
         queries: vec![],
-        generator: Some(kermit_bench::GeneratorSpec::Job(kermit_bench::JobSpec {
-            template,
-        })),
+        generator: Some(spec.into()),
     }
     .validate()?;
     let duckdb = Duckdb::locate()?;
@@ -710,39 +583,6 @@ mod tests {
         crate::{BenchSubcommand, Cli, Commands},
         clap::Parser,
     };
-
-    /// The names clap accepts for `--graph` and `--queries` are the names the
-    /// YAML spec and the generated queries use: kermit-bench has no clap
-    /// dependency, so the binary spells them twice and this pins that the two
-    /// agree, variant for variant, in order.
-    #[test]
-    fn snap_clap_names_match_the_spec_names() {
-        use clap::ValueEnum;
-
-        let mut graphs = Vec::new();
-        for arg in SnapGraphArg::value_variants() {
-            let clap_name = arg.to_possible_value().unwrap().get_name().to_string();
-            assert_eq!(clap_name, kermit_bench::SnapGraph::from(*arg).name());
-            graphs.push(clap_name);
-        }
-        let spec_graphs: Vec<&str> = kermit_bench::SnapGraph::ALL
-            .iter()
-            .map(|g| g.name())
-            .collect();
-        assert_eq!(graphs, spec_graphs);
-
-        let mut queries = Vec::new();
-        for arg in SnapQueryArg::value_variants() {
-            let clap_name = arg.to_possible_value().unwrap().get_name().to_string();
-            assert_eq!(clap_name, kermit_bench::SnapQuery::from(*arg).name());
-            queries.push(clap_name);
-        }
-        let spec_queries: Vec<&str> = kermit_bench::SnapQuery::ALL
-            .iter()
-            .map(|q| q.name())
-            .collect();
-        assert_eq!(queries, spec_queries);
-    }
 
     /// A graph names the benchmark by its name, a URL by its file name up to
     /// the first `.`, and a URL with no file name is refused naming the URL.
@@ -812,7 +652,7 @@ mod tests {
                 BenchSubcommand::Gen {
                     subcommand:
                         GenSubcommand::Snap {
-                            queries, ..
+                            spec, ..
                         },
                 },
             ..
@@ -820,32 +660,8 @@ mod tests {
         else {
             panic!("not a `bench gen snap` command");
         };
-        let names: Vec<&str> = queries
-            .iter()
-            .map(|q| kermit_bench::SnapQuery::from(*q).name())
-            .collect();
+        let names: Vec<&str> = spec.queries.iter().flatten().map(|q| q.name()).collect();
         assert_eq!(names, ["triangle", "clique4"]);
-    }
-
-    /// The names clap accepts for `--order` are the names the YAML spec
-    /// uses: kermit-bench has no clap dependency, so the binary spells them
-    /// twice and this pins that the two agree, variant for variant, in
-    /// order.
-    #[test]
-    fn h2o_clap_names_match_the_spec_names() {
-        use clap::ValueEnum;
-
-        let mut orders = Vec::new();
-        for arg in H2oOrderArg::value_variants() {
-            let clap_name = arg.to_possible_value().unwrap().get_name().to_string();
-            assert_eq!(clap_name, kermit_bench::H2oOrder::from(*arg).name());
-            orders.push(clap_name);
-        }
-        let spec_orders: Vec<&str> = kermit_bench::H2oOrder::ALL
-            .iter()
-            .map(|o| o.name())
-            .collect();
-        assert_eq!(orders, spec_orders);
     }
 
     /// `--scale` is required and floored at `H2O_MIN_SCALE`, `--seed` and
@@ -867,10 +683,7 @@ mod tests {
                     BenchSubcommand::Gen {
                         subcommand:
                             GenSubcommand::H2o {
-                                scale,
-                                seed,
-                                order,
-                                ..
+                                spec, ..
                             },
                     },
                 ..
@@ -878,7 +691,7 @@ mod tests {
             else {
                 panic!("not a `bench gen h2o` command");
             };
-            (scale, seed, H2oOrder::from(order))
+            (spec.scale, spec.seed, spec.order)
         };
 
         let cli = parse(&["--scale", "10000000"]).expect("the floor itself parses");
@@ -918,5 +731,118 @@ mod tests {
     fn h2o_bench_name_is_scale_and_tag() {
         assert_eq!(h2o_bench_name(10_000_000, "dev"), "h2o-10000000-dev");
         assert_eq!(h2o_bench_name(12_000_000, "a-b"), "h2o-12000000-a-b");
+    }
+
+    /// Parses `bench gen <args>` (the kind first, its `--tag` among the
+    /// flags) and returns the spec the subcommand carries, as the YAML
+    /// `generator:` block would spell it.
+    fn parse_gen(args: &[&str]) -> kermit_bench::GeneratorSpec {
+        let mut argv = vec!["kermit", "bench", "gen"];
+        argv.extend_from_slice(args);
+        let cli =
+            Cli::try_parse_from(argv).unwrap_or_else(|e| panic!("{args:?} did not parse: {e}"));
+        let Commands::Bench {
+            subcommand: BenchSubcommand::Gen {
+                subcommand,
+            },
+            ..
+        } = cli.command
+        else {
+            panic!("not a `bench gen` command: {args:?}");
+        };
+        match subcommand {
+            | GenSubcommand::Snap {
+                spec, ..
+            } => spec.into(),
+            | GenSubcommand::H2o {
+                spec, ..
+            } => spec.into(),
+            | GenSubcommand::Job {
+                spec, ..
+            } => spec.into(),
+            | GenSubcommand::Watdiv {
+                ..
+            }
+            | GenSubcommand::Lubm {
+                ..
+            } => {
+                panic!("`bench gen {args:?}` does not carry a spec yet")
+            },
+        }
+    }
+
+    /// A command line with only its required flags gives the spec a YAML
+    /// block with only its required keys gives, so clap's defaults and
+    /// serde's cannot drift apart; and a flag that is given reaches the spec.
+    #[test]
+    fn required_flags_parse_as_required_yaml_keys() {
+        use kermit_bench::{GeneratorSpec, H2oOrder, H2oSpec, JobSpec};
+
+        let from_yaml = |yaml: &str| -> GeneratorSpec {
+            serde_yaml::from_str(yaml).unwrap_or_else(|e| panic!("{yaml:?}: {e}"))
+        };
+        let digest = "ab".repeat(32);
+        let url = "https://example.invalid/g.ungraph.txt.gz";
+
+        let cases: Vec<(Vec<&str>, String)> = vec![
+            (
+                vec!["snap", "--graph", "com-amazon", "--tag", "t"],
+                "kind: snap\ngraph: com-amazon\n".to_string(),
+            ),
+            (
+                vec![
+                    "snap",
+                    "--url",
+                    url,
+                    "--sha256",
+                    digest.as_str(),
+                    "--tag",
+                    "t",
+                ],
+                format!("kind: snap\nurl: {url}\nsha256: {digest}\n"),
+            ),
+            (
+                vec!["h2o", "--scale", "10000000", "--tag", "t"],
+                "kind: h2o\nscale: 10000000\n".to_string(),
+            ),
+            (
+                vec![
+                    "h2o", "--scale", "12000000", "--seed", "7", "--order", "sorted", "--tag", "t",
+                ],
+                "kind: h2o\nscale: 12000000\nseed: 7\norder: sorted\n".to_string(),
+            ),
+            (
+                vec!["job", "--template", "6", "--tag", "t"],
+                "kind: job\ntemplate: 6\n".to_string(),
+            ),
+        ];
+        for (args, yaml) in &cases {
+            assert_eq!(
+                parse_gen(args),
+                from_yaml(yaml),
+                "{args:?} against {yaml:?}"
+            );
+        }
+
+        // The comparison is not vacuous: the defaults are the documented
+        // ones, and a flag that is given moves the spec.
+        assert_eq!(
+            parse_gen(&["h2o", "--scale", "10000000", "--tag", "t"]),
+            GeneratorSpec::H2o(H2oSpec {
+                scale: 10_000_000,
+                seed: 108,
+                order: H2oOrder::Shuffled,
+            })
+        );
+        assert_eq!(
+            parse_gen(&["job", "--template", "6", "--tag", "t"]),
+            GeneratorSpec::Job(JobSpec {
+                template: 6
+            })
+        );
+        assert_ne!(
+            parse_gen(&["job", "--template", "6", "--tag", "t"]),
+            parse_gen(&["job", "--template", "7", "--tag", "t"])
+        );
     }
 }
