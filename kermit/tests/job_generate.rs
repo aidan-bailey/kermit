@@ -505,10 +505,8 @@ fn mismatches<R: Relation + Cardinality, JA: JoinEntry<R>>(
     found
 }
 
-/// The Layouts the hook's default-Layout sweep does not reach, joined
-/// in-process: the six sorted tries (every seek strategy) under LFTJ and the
-/// HashTrie Layouts (hasher, pruning, expansion, join-key levels) under Hash
-/// Triejoin.
+/// Every seek strategy and a sample of the HashTrie Layouts, the defaults
+/// included.
 fn layout_cells() -> [fn(&BenchmarkDefinition, &Path) -> Vec<String>; 16] {
     [
         mismatches::<TreeTrieLinear, LeapfrogTriejoin>,
