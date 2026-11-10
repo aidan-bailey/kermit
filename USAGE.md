@@ -441,8 +441,7 @@ before anything is written to the cache. `bench run` never hashes relation files
 Drives the vendored `watdiv` binary to synthesize a new RDF dataset + stress
 queries, dropped into the cache so subsequent `bench run` invocations pick it
 up. The generated benchmark is named `watdiv-stress-<scale>-<tag>`; `--tag`
-must contain a non-numeric character so it cannot collide with the committed
-snapshot names under `benchmarks/`.
+that makes the name of a workspace benchmark under `benchmarks/` is refused.
 
 ```sh
 kermit bench gen watdiv --scale 10 --tag dev
@@ -468,7 +467,8 @@ loader and `bubblewrap` are on PATH.
 The same vendored `watdiv` binary, run for the Basic Testing workload: the 20
 fixed L/S/F/C query templates of `benchmarks/watdiv-basic.yml`, so there are no
 stress flags. The benchmark is named `watdiv-basic-<scale>-<tag>`; as for
-`bench gen watdiv`, `--tag` must contain a non-numeric character.
+`bench gen watdiv`, a `--tag` that makes the name of a workspace benchmark is
+refused.
 
 ```sh
 kermit bench gen watdiv-basic --scale 10 --tag dev

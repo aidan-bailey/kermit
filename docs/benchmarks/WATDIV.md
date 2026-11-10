@@ -112,7 +112,7 @@ kermit bench gen watdiv --scale N --tag STR \
 | Flag | Default | Notes |
 |------|---------|-------|
 | `--scale` | required | WatDiv `-d` scale factor; ≥ 1 |
-| `--tag` | required | Suffix on the bench name; **must contain a non-numeric character** to avoid colliding with committed snapshot names like `test-1` |
+| `--tag` | required | Suffix on the bench name; a tag that makes the name of a workspace benchmark is refused |
 | `--max-query-size` | 5 | Stress template size parameter |
 | `--query-count` | 20 | Concrete queries per template |
 | `--constants-per-query` | 2 | Constants per generated query |
