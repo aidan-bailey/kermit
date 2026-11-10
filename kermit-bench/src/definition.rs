@@ -539,10 +539,22 @@ impl From<JobSpec> for GeneratorSpec {
 #[serde(rename_all = "kebab-case")]
 pub enum SnapGraph {
     /// `com-amazon`: the Amazon product co-purchasing network.
+    #[cfg_attr(
+        feature = "clap",
+        value(help = "The Amazon product co-purchasing communities (`com-amazon`)")
+    )]
     ComAmazon,
     /// `com-dblp`: the DBLP collaboration network.
+    #[cfg_attr(
+        feature = "clap",
+        value(help = "The DBLP collaboration communities (`com-dblp`)")
+    )]
     ComDblp,
     /// `com-youtube`: the YouTube social network.
+    #[cfg_attr(
+        feature = "clap",
+        value(help = "The YouTube social communities (`com-youtube`)")
+    )]
     ComYoutube,
 }
 
@@ -589,12 +601,22 @@ impl SnapGraph {
 #[serde(rename_all = "kebab-case")]
 pub enum SnapQuery {
     /// Six times the triangle count.
+    #[cfg_attr(
+        feature = "clap",
+        value(help = "`edge(A, B), edge(B, C), edge(A, C)`: 6 x the triangles")
+    )]
     Triangle,
     /// Three-step walks, vertices may repeat.
+    #[cfg_attr(
+        feature = "clap",
+        value(help = "The 3-step walks (vertices may repeat)")
+    )]
     Path3,
     /// Closed four-step walks, `tr(A⁴)`.
+    #[cfg_attr(feature = "clap", value(help = "The closed 4-step walks, tr(A^4)"))]
     Cycle4,
     /// Twenty-four times the 4-clique count.
+    #[cfg_attr(feature = "clap", value(help = "24 x the 4-cliques"))]
     Clique4,
 }
 
@@ -632,11 +654,19 @@ pub const DEFAULT_H2O_SEED: u32 = 108;
 #[serde(rename_all = "kebab-case")]
 pub enum H2oOrder {
     /// The order the generator draws rows in, as upstream writes them.
+    #[cfg_attr(
+        feature = "clap",
+        value(help = "Each relation's rows in the order they are drawn (upstream's)")
+    )]
     #[default]
     Shuffled,
     /// Each relation's rows sorted lexicographically (`Tuples::sort`), the
     /// order the sorted tries build in. The draws are the same as
     /// `Shuffled`'s.
+    #[cfg_attr(
+        feature = "clap",
+        value(help = "Each relation's rows sorted, the order the sorted tries build in")
+    )]
     Sorted,
 }
 
