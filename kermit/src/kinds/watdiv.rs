@@ -287,18 +287,26 @@ mod tests {
 
     #[test]
     fn no_bwrap_reads_its_variable_as_a_boolean() {
-        use clap::{builder::TypedValueParser, Command};
-        // The parser `no_bwrap` names; `kermit/tests/cli_watdiv_gen.rs` runs it
-        // through the variable itself.
-        let parser = clap::builder::FalseyValueParser::new();
+        // kermit's own argument, so the test fails if its `value_parser`
+        // changes. Its environment variable is renamed to one only this test
+        // sets (the parser is kept), so no other test sees the values.
+        const VARIABLE: &str = "KERMIT_WATDIV_TEST_NO_BWRAP";
         let parse = |value: &str| {
-            parser
-                .parse_ref(&Command::new("t"), None, std::ffi::OsStr::new(value))
-                .unwrap()
+            std::env::set_var(VARIABLE, value);
+            let command = WatdivTools::augment_args(clap::Command::new("t"))
+                .mut_arg("no_bwrap", |arg| arg.env(VARIABLE));
+            let matches = command
+                .try_get_matches_from(["t"])
+                .unwrap_or_else(|e| panic!("{value:?} must parse: {e}"));
+            WatdivTools::from_arg_matches(&matches).unwrap().no_bwrap
         };
-        assert!(!parse("0"));
-        assert!(!parse(""));
-        assert!(parse("1"));
+        for off in ["0", "false", "no", "off", ""] {
+            assert!(!parse(off), "{off:?}");
+        }
+        for on in ["1", "true", "yes"] {
+            assert!(parse(on), "{on:?}");
+        }
+        std::env::remove_var(VARIABLE);
     }
 
     #[test]
