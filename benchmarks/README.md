@@ -72,6 +72,8 @@ WatDiv-specific fields (under `generator:` when `kind: watdiv`):
 
 When `kind: watdiv-basic`, the generator runs the WatDiv Basic Testing workload — the 20 canonical L/S/F/C query templates (`kermit_rdf::pipeline::run_basic_pipeline`). The templates are fixed, so there is no `stress` block; `scale` is the only field. See `benchmarks/watdiv-basic.yml`.
 
+Both WatDiv kinds run the vendored binary inside a `bwrap` sandbox (see [`docs/benchmarks/WATDIV.md`](../docs/benchmarks/WATDIV.md)). The sandbox is skipped by `--no-bwrap` on `bench gen watdiv` and `bench gen watdiv-basic`, and by the environment variable `KERMIT_NO_BWRAP` on both paths (`bench gen` and `bench run`): unset, `0`, `false`, `no`, `off` or empty keep it, anything else skips it. `KERMIT_WATDIV_BIN` names the binary on both paths too, and `KERMIT_LUBM_JAR` names LUBM's jar.
+
 LUBM-specific fields (under `generator:` when `kind: lubm`):
 
 | Field                       | Type        | Default                                                     | Description |
@@ -254,9 +256,13 @@ Downloads write to a `*.parquet.part` file and atomically rename on completion, 
 
 ## Adding a new benchmark
 
+A static benchmark:
+
 1. Create `benchmarks/<name>.yml` with the schema above.
 2. Run `cargo run -- bench list` to confirm discovery.
 3. Run `cargo run -- bench fetch <name>` to pre-download the relations.
 4. Run `cargo run -- bench run <name>` to execute the benchmark.
+
+A new generator kind is a different job (a spec struct, a generator, a `BenchmarkKind` impl, tests and docs): follow "Adding a generated benchmark" in `CLAUDE.md`. A YAML file for an existing kind needs only steps 1, 2 and 4: `bench run <name>` materialises its data on first use (`bench fetch` has no relations to download for it).
 
 Because `load_all_benchmarks` sorts entries by filename, benchmarks surface in alphabetical order in CLI listings.
