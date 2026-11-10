@@ -141,6 +141,22 @@ mod env_tests {
         flag: bool,
     }
 
+    /// A set environment variable reaches the field that names it, through
+    /// the same clap definition. The variable is unique to this test.
+    #[test]
+    fn tools_from_env_reads_the_environment() {
+        #[derive(clap::Args, Debug)]
+        struct Set {
+            #[arg(long, value_name = "PATH", env = "KERMIT_KINDS_TEST_SET_BY_TEST")]
+            path: Option<PathBuf>,
+        }
+
+        std::env::set_var("KERMIT_KINDS_TEST_SET_BY_TEST", "/some/tool");
+        let set = tools_from_env::<Set>().unwrap();
+        std::env::remove_var("KERMIT_KINDS_TEST_SET_BY_TEST");
+        assert_eq!(set.path, Some(PathBuf::from("/some/tool")));
+    }
+
     /// An empty argument list gives every field its default, and `NoTools`
     /// parses too: this is the semantics both `bench gen` and `materialize`
     /// share for a kind's tools.
