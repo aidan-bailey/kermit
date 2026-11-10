@@ -10,7 +10,10 @@
 
 use {
     crate::{
-        kinds::{BenchmarkKind, H2o, NoTools, Watdiv, WatdivBasic, WatdivTools},
+        kinds::{
+            BenchmarkKind, H2o, Job, Lubm, LubmTools, NoTools, Snap, Watdiv, WatdivBasic,
+            WatdivTools,
+        },
         materialize::workspace_root,
     },
     clap::Subcommand,
@@ -103,7 +106,7 @@ pub(crate) enum GenSubcommand {
         #[command(flatten)]
         spec: kermit_bench::LubmSpec,
         #[command(flatten)]
-        tools: crate::kinds::LubmTools,
+        tools: LubmTools,
         #[command(flatten)]
         target: GenTarget,
     },
@@ -114,7 +117,7 @@ pub(crate) enum GenSubcommand {
         spec: kermit_bench::SnapSpec,
 
         #[command(flatten)]
-        tools: crate::kinds::NoTools,
+        tools: NoTools,
 
         #[command(flatten)]
         target: GenTarget,
@@ -164,13 +167,13 @@ pub(crate) fn run(subcommand: GenSubcommand) -> anyhow::Result<()> {
             spec,
             tools,
             target,
-        } => gen::<crate::kinds::Lubm>(spec, tools, target),
+        } => gen::<Lubm>(spec, tools, target),
 
         | GenSubcommand::Snap {
             spec,
             tools,
             target,
-        } => gen::<crate::kinds::Snap>(spec, tools, target),
+        } => gen::<Snap>(spec, tools, target),
 
         | GenSubcommand::H2o {
             spec,
@@ -182,7 +185,7 @@ pub(crate) fn run(subcommand: GenSubcommand) -> anyhow::Result<()> {
             spec,
             tools,
             target,
-        } => gen::<crate::kinds::Job>(spec, tools, target),
+        } => gen::<Job>(spec, tools, target),
     }
 }
 
@@ -647,7 +650,7 @@ mod tests {
         subcommand
     }
 
-    fn lubm_parts(cli: Cli) -> (kermit_bench::LubmSpec, crate::kinds::LubmTools, GenTarget) {
+    fn lubm_parts(cli: Cli) -> (kermit_bench::LubmSpec, LubmTools, GenTarget) {
         let GenSubcommand::Lubm {
             spec,
             tools,
