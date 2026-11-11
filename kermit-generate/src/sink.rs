@@ -48,6 +48,7 @@ impl RelationSink {
     /// Starts the relation `header` names, to be filled batch by batch.
     ///
     /// Only one relation can be open at a time: the writer borrows the sink.
+    /// [`open_many`](Self::open_many) opens several at once.
     ///
     /// # Errors
     ///
@@ -64,9 +65,11 @@ impl RelationSink {
             .with_context(|| format!("creating the relation {name:?} at {}", path.display()))?;
         Ok(RelationWriter {
             sink: self,
-            writer,
-            header: header.clone(),
-            path,
+            part: OpenRelation {
+                writer,
+                header: header.clone(),
+                path,
+            },
         })
     }
 
@@ -149,9 +152,7 @@ impl RelationSink {
 /// leaves no file behind.
 pub struct RelationWriter<'a> {
     sink: &'a mut RelationSink,
-    writer: ParquetWriter,
-    header: RelationHeader,
-    path: PathBuf,
+    part: OpenRelation,
 }
 
 impl RelationWriter<'_> {
@@ -165,32 +166,16 @@ impl RelationWriter<'_> {
     /// than `RowId::MAX` rows in total. After an error the writer refuses
     /// further batches.
     pub fn write_batch(&mut self, batch: &Tuples) -> anyhow::Result<()> {
-        self.writer.write_batch(batch).with_context(|| {
-            format!(
-                "writing the relation {:?} to {}",
-                self.header.name(),
-                self.path.display()
-            )
-        })
+        self.part.write_batch(batch)
     }
 
     /// Finishes the file, hashes it and records it in the sink.
     pub fn finish(self) -> anyhow::Result<()> {
-        let rows = self.writer.finish().with_context(|| {
-            format!(
-                "finishing the relation {:?} at {}",
-                self.header.name(),
-                self.path.display()
-            )
-        })?;
-        let sha256 =
-            sha256_hex(&self.path).with_context(|| format!("hashing {}", self.path.display()))?;
-        self.sink.records.push(RelationRecord {
-            name: self.header.name().to_string(),
-            columns: self.header.attrs().to_vec(),
-            rows,
-            sha256,
-        });
+        let Self {
+            sink,
+            part,
+        } = self;
+        sink.records.push(part.finish()?);
         Ok(())
     }
 }
@@ -199,8 +184,8 @@ impl RelationWriter<'_> {
 impl std::fmt::Debug for RelationWriter<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RelationWriter")
-            .field("relation", &self.header.name())
-            .field("writer", &self.writer)
+            .field("relation", &self.part.header.name())
+            .field("writer", &self.part.writer)
             .finish_non_exhaustive()
     }
 }
@@ -211,6 +196,38 @@ struct OpenRelation {
     writer: ParquetWriter,
     header: RelationHeader,
     path: PathBuf,
+}
+
+impl OpenRelation {
+    /// Appends `batch`'s rows; see `RelationWriter::write_batch`.
+    fn write_batch(&mut self, batch: &Tuples) -> anyhow::Result<()> {
+        self.writer.write_batch(batch).with_context(|| {
+            format!(
+                "writing the relation {:?} to {}",
+                self.header.name(),
+                self.path.display()
+            )
+        })
+    }
+
+    /// Finishes the file and hashes it, returning what the sink records.
+    fn finish(self) -> anyhow::Result<RelationRecord> {
+        let rows = self.writer.finish().with_context(|| {
+            format!(
+                "finishing the relation {:?} at {}",
+                self.header.name(),
+                self.path.display()
+            )
+        })?;
+        let sha256 =
+            sha256_hex(&self.path).with_context(|| format!("hashing {}", self.path.display()))?;
+        Ok(RelationRecord {
+            name: self.header.name().to_string(),
+            columns: self.header.attrs().to_vec(),
+            rows,
+            sha256,
+        })
+    }
 }
 
 /// Several relations being written at once; see [`RelationSink::open_many`].
@@ -239,13 +256,7 @@ impl RelationWriters<'_> {
         let Some(part) = self.parts.get_mut(relation) else {
             bail!("no open relation at index {relation} ({count} open)");
         };
-        part.writer.write_batch(batch).with_context(|| {
-            format!(
-                "writing the relation {:?} to {}",
-                part.header.name(),
-                part.path.display()
-            )
-        })
+        part.write_batch(batch)
     }
 
     /// Finishes every file, hashes it, and records the relations in the
@@ -261,29 +272,10 @@ impl RelationWriters<'_> {
             sink,
             parts,
         } = self;
-        let mut records = Vec::with_capacity(parts.len());
-        for OpenRelation {
-            writer,
-            header,
-            path,
-        } in parts
-        {
-            let rows = writer.finish().with_context(|| {
-                format!(
-                    "finishing the relation {:?} at {}",
-                    header.name(),
-                    path.display()
-                )
-            })?;
-            let sha256 =
-                sha256_hex(&path).with_context(|| format!("hashing {}", path.display()))?;
-            records.push(RelationRecord {
-                name: header.name().to_string(),
-                columns: header.attrs().to_vec(),
-                rows,
-                sha256,
-            });
-        }
+        let records = parts
+            .into_iter()
+            .map(OpenRelation::finish)
+            .collect::<anyhow::Result<Vec<_>>>()?;
         sink.records.extend(records);
         Ok(())
     }
@@ -572,12 +564,23 @@ mod tests {
     fn open_many_refuses_a_repeated_name_before_any_file() {
         let dir = tempfile::tempdir().unwrap();
         let mut sink = RelationSink::new(dir.path());
+        let sentinel = dir.path().join("alpha.parquet.part");
+        fs::write(&sentinel, b"sentinel").unwrap();
         let headers = [header("alpha"), header("beta"), header("alpha")];
         let Err(err) = sink.open_many(&headers) else {
             panic!("a repeated name was accepted");
         };
         assert_eq!(err.to_string(), "the relation \"alpha\" is named twice");
-        assert!(files(dir.path()).is_empty(), "a file was created");
+        assert_eq!(
+            files(dir.path()),
+            ["alpha.parquet.part"],
+            "a file was created or removed"
+        );
+        assert_eq!(
+            fs::read(&sentinel).unwrap(),
+            b"sentinel",
+            "alpha's .part was touched"
+        );
         assert!(sink.records().is_empty());
     }
 
@@ -586,6 +589,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut sink = RelationSink::new(dir.path());
         sink.write(&header("alpha"), &pairs()).unwrap();
+        let sentinel = dir.path().join("beta.parquet.part");
+        fs::write(&sentinel, b"sentinel").unwrap();
         let Err(err) = sink.open_many(&[header("beta"), header("alpha")]) else {
             panic!("a name already written was accepted");
         };
@@ -595,8 +600,13 @@ mod tests {
         );
         assert_eq!(
             files(dir.path()),
-            ["alpha.parquet"],
-            "beta was created before alpha was refused"
+            ["alpha.parquet", "beta.parquet.part"],
+            "beta was created or removed before alpha was refused"
+        );
+        assert_eq!(
+            fs::read(&sentinel).unwrap(),
+            b"sentinel",
+            "beta's .part was touched"
         );
         assert_eq!(sink.records().len(), 1);
     }
@@ -605,13 +615,21 @@ mod tests {
     fn open_many_refuses_a_bad_name_before_any_file() {
         let dir = tempfile::tempdir().unwrap();
         let mut sink = RelationSink::new(dir.path());
+        let sentinel = dir.path().join("alpha.parquet.part");
+        fs::write(&sentinel, b"sentinel").unwrap();
         let Err(err) = sink.open_many(&[header("alpha"), header("Beta")]) else {
             panic!("an uppercase name was accepted");
         };
         assert!(err.to_string().contains("[a-z][a-z0-9_]*"), "{err}");
-        assert!(
-            files(dir.path()).is_empty(),
-            "alpha was created before Beta was refused"
+        assert_eq!(
+            files(dir.path()),
+            ["alpha.parquet.part"],
+            "alpha was created or removed before Beta was refused"
+        );
+        assert_eq!(
+            fs::read(&sentinel).unwrap(),
+            b"sentinel",
+            "alpha's .part was touched"
         );
     }
 
@@ -668,6 +686,29 @@ mod tests {
         again.write_batch(1, &pairs()).unwrap();
         again.finish().unwrap();
         assert_eq!(sink.records().len(), 2, "the names must be free again");
+    }
+
+    #[test]
+    fn a_failed_finish_records_nothing_and_removes_the_later_parts() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut sink = RelationSink::new(dir.path());
+        let mut writers = sink
+            .open_many(&[header("alpha"), header("beta"), header("gamma")])
+            .unwrap();
+        for index in 0..3 {
+            writers.write_batch(index, &pairs()).unwrap();
+        }
+        // A directory where beta's file must go makes its rename fail.
+        fs::create_dir(dir.path().join("beta.parquet")).unwrap();
+        let message = format!("{:#}", writers.finish().unwrap_err());
+        assert!(message.contains("beta.parquet"), "{message}");
+        assert!(sink.records().is_empty());
+        let left = files(dir.path());
+        assert!(
+            !left.contains(&"gamma.parquet.part".to_string()),
+            "gamma's .part was left: {left:?}"
+        );
+        assert!(left.contains(&"alpha.parquet".to_string()), "{left:?}");
     }
 
     #[test]

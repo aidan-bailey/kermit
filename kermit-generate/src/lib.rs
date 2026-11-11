@@ -12,9 +12,10 @@
 //! - `Generator` and `Generated`: the trait a generator implements. It names
 //!   its output directory, benchmark name and tag, writes its relations through
 //!   a `RelationSink`, and returns the queries and its own `meta.json` fields.
-//! - `RelationSink`, `RelationWriter` and `RelationRecord`: write each relation
-//!   as `<name>.parquet`, hash it, and remember its name, columns, row count
-//!   and SHA-256.
+//! - `RelationSink`, `RelationWriter`, `RelationWriters` and `RelationRecord`:
+//!   write each relation as `<name>.parquet` (one at a time through `open`,
+//!   several at once through `open_many`), hash it, and remember its name,
+//!   columns, row count and SHA-256.
 //! - `run`: drives a generator and leaves a cache directory that `bench list`,
 //!   `bench fetch` and `bench run` already understand.
 //! - `GeneratedMeta`: the `meta.json` every generator writes, with the
