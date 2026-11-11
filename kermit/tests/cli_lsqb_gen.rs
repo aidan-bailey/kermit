@@ -128,7 +128,11 @@ impl Sandbox {
             .env("KERMIT_WORKSPACE", self.workspace.path())
             .env("CRITERION_HOME", self.criterion.path())
             .env_remove("KERMIT_LSQB_MIRROR")
-            // Reach the loopback server directly, whatever proxy the host sets.
+            // Reach the loopback server directly and nothing else: the proxies
+            // name a closed port, so a command that ignored its mirror and went
+            // for the real archive would fail at once instead of downloading.
+            .env("HTTPS_PROXY", "http://127.0.0.1:9")
+            .env("HTTP_PROXY", "http://127.0.0.1:9")
             .env("NO_PROXY", "127.0.0.1")
             .env("no_proxy", "127.0.0.1");
         command
