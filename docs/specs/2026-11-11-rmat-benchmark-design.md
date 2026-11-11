@@ -48,6 +48,31 @@ dependencies; no Rust crate exists.
 | D8 | Vertex ids | A random permutation of `0..2^scale`, as Graph500 does; isolated vertices are kept in the id space, not compacted | Id order carries no degree locality. Compaction would make the id space depend on the draws. |
 | D9 | Name and seed | `rmat-<scale>-<tag>`; `seed: u32`, default 1 | As H2O names `h2o-<scale>-<tag>`; the skew and the rest go to `meta.json`. |
 
+## Recipe conformance
+
+This kind follows CLAUDE.md's "Adding a generated benchmark" step for step:
+
+| Step | Where here |
+|---|---|
+| 0 Classify | `kermit-generate`: the generator writes its relation itself |
+| 1 Spec | § Spec: `RmatSpec`, variant, `From`, serde defaults, `validate`, clap behind the feature (`kermit-bench` still builds without it), `RmatOrder` deriving `ValueEnum`, clap defaults equal serde defaults, flags spelled as their YAML keys, `spec_hashes.rs` entries |
+| 2 Generator | § The generator: `kermit-generate/src/rmat/`, `pub mod rmat;`, no new dependency |
+| 3 Answer counts | SNAP's count oracle (`graph::expected_counts`) |
+| 4 Reproducibility | in-repo SplitMix64 streams; deduplication by sort, never hash-map order; no clock, no threads, no download; golden digests |
+| 5 Kind | § The kind: `kinds/rmat.rs`, re-exported from `kinds/mod.rs`, `preflight` touches no file; `GenSubcommand`, `validate_generator`, `bench::gen::run`, `materialize::dispatch`, `materialize::kind_name`, both marker lists |
+| 6 YAML | `benchmarks/rmat-example.yml` |
+| 7 Tests | § Testing: `kermit-generate/tests/rmat.rs`, `kermit/tests/rmat_generate.rs`, `kermit/tests/cli_rmat_gen.rs`; no external tool, so nothing skips |
+| 8 Afterwards | the bump-and-floor rule, stated in the golden test's doc |
+| 9 Docs | § Documentation |
+
+**One deviation, justified.** The recipe ends "do not change other kinds'
+generators". The shared-module move (D4) edits SNAP's and H2O's source: it
+moves SNAP's query layer and oracle into `graph/` and H2O's `SplitMix64` into
+`rng.rs`, verbatim. Neither generator's output changes, and the step lands
+first, on its own, with SNAP's tests and H2O's golden digests passing
+unchanged as the proof. The brief allows this ("refactor only as far as
+sharing needs; don't change SNAP's output").
+
 ## Design
 
 ### Spec (`kermit-bench/src/definition.rs`)
@@ -265,10 +290,21 @@ which prove the shared-module move changes no output.
   model, parameters, D1–D9, the grid table with the measurements, the
   NetworKit validation, costs, tests.
 - `docs/benchmarks/README.md`: index entry and comparison-matrix column.
-- `benchmarks/README.md`: the `rmat` field table.
+- `benchmarks/README.md`: a row for `rmat-example.yml` (and later each grid
+  YAML), `rmat` in the `generator.kind` row and the `scale` row, and the
+  `rmat` field table.
 - `CLAUDE.md`: a `bench gen rmat` line in Build Commands, a Benchmark Reference
   Docs entry, `rmat` in the kind lists (the `kermit-generate` architecture
-  entry, the declarative-generator gotcha, "six kinds" becomes seven).
+  entry, the "Adding a generated benchmark" intro's six kinds, the
+  declarative-generator gotcha).
+- `ARCHITECTURE.md`: `rmat` in the `kermit-generate` tree line and paragraph,
+  the generator-driven kind list, the `kermit-generate` layer paragraph, and
+  the `bench gen` kind lists.
+- `docs/specs/benchmarking-architecture.md`: `rmat` in its `bench gen` kind
+  lists.
+
+These are the sites `.claude/flow.toml`'s registries list for a new
+`GeneratorSpec` variant.
 
 ## Sequencing
 
