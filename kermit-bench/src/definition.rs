@@ -343,32 +343,107 @@ pub struct JobSpec {
 /// but `queries` is always serialized, so all of them feed `spec_hash`;
 /// [`RmatSpec::validate`] checks them.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[cfg_attr(feature = "clap", derive(clap::Args))]
 pub struct RmatSpec {
     /// `log2` of the vertex count: the graph has 2^`scale` vertices. `1` to
     /// [`RMAT_MAX_SCALE`].
+    #[cfg_attr(
+        feature = "clap",
+        arg(
+            long,
+            value_name = "N",
+            value_parser = clap::value_parser!(u32).range(1..=i64::from(RMAT_MAX_SCALE)),
+            help = "log2 of the vertex count: 2^N vertices (1 to 26)"
+        )
+    )]
     pub scale: u32,
     /// Edges per vertex: m = `edge_factor` x 2^`scale` distinct undirected
     /// edges. Default [`DEFAULT_RMAT_EDGE_FACTOR`].
     #[serde(default = "default_rmat_edge_factor")]
+    #[cfg_attr(
+        feature = "clap",
+        arg(
+            long,
+            value_name = "N",
+            value_parser = clap::value_parser!(u32).range(1..),
+            default_value_t = DEFAULT_RMAT_EDGE_FACTOR,
+            help = "Distinct undirected edges per vertex (default 16, Graph500's)"
+        )
+    )]
     pub edge_factor: u32,
     /// The top-left quadrant's probability. Default [`DEFAULT_RMAT_A`].
     #[serde(default = "default_rmat_a")]
+    #[cfg_attr(
+        feature = "clap",
+        arg(
+            long,
+            value_name = "P",
+            default_value_t = DEFAULT_RMAT_A,
+            help = "Top-left quadrant probability, a whole number of millionths (default 0.57)"
+        )
+    )]
     pub a: Probability,
     /// The top-right quadrant's probability. Default [`DEFAULT_RMAT_B`].
     #[serde(default = "default_rmat_b")]
+    #[cfg_attr(
+        feature = "clap",
+        arg(
+            long,
+            value_name = "P",
+            default_value_t = DEFAULT_RMAT_B,
+            help = "Top-right quadrant probability, a whole number of millionths (default 0.19)"
+        )
+    )]
     pub b: Probability,
     /// The bottom-left quadrant's probability. Default [`DEFAULT_RMAT_C`].
     #[serde(default = "default_rmat_c")]
+    #[cfg_attr(
+        feature = "clap",
+        arg(
+            long,
+            value_name = "P",
+            default_value_t = DEFAULT_RMAT_C,
+            help = "Bottom-left quadrant probability, a whole number of millionths (default \
+                    0.19); the bottom-right's is 1 - a - b - c"
+        )
+    )]
     pub c: Probability,
     /// Default [`DEFAULT_RMAT_SEED`].
     #[serde(default = "default_rmat_seed")]
+    #[cfg_attr(
+        feature = "clap",
+        arg(
+            long,
+            value_name = "SEED",
+            default_value_t = DEFAULT_RMAT_SEED,
+            help = "Random seed (default 1)"
+        )
+    )]
     pub seed: u32,
     /// Default [`RmatOrder::Shuffled`].
     #[serde(default)]
+    #[cfg_attr(
+        feature = "clap",
+        arg(
+            long,
+            value_enum,
+            default_value_t = RmatOrder::Shuffled,
+            help = "Row order of the edge relation"
+        )
+    )]
     pub order: RmatOrder,
     /// Optional subset of the four queries, in the order to emit them.
     /// `None` or omitted = all four, in [`SnapQuery::ALL`] order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "clap",
+        arg(
+            long,
+            value_enum,
+            value_delimiter = ',',
+            help = "Queries to emit, comma-separated (default: all four)"
+        )
+    )]
     pub queries: Option<Vec<SnapQuery>>,
 }
 
@@ -3337,6 +3412,99 @@ mod clap_tests {
     }
 
     #[test]
+    fn rmat_flags_default_to_the_serde_defaults() {
+        let flags: RmatSpec = parse(&["--scale", "10"]).unwrap();
+        assert_eq!(flags, yaml::<RmatSpec>("scale: 10"));
+        assert_eq!(flags, RmatSpec {
+            scale: 10,
+            edge_factor: 16,
+            a: DEFAULT_RMAT_A,
+            b: DEFAULT_RMAT_B,
+            c: DEFAULT_RMAT_C,
+            seed: 1,
+            order: RmatOrder::Shuffled,
+            queries: None,
+        });
+
+        let flags: RmatSpec = parse(&[
+            "--scale",
+            "12",
+            "--edge-factor",
+            "8",
+            "--a",
+            "0.45",
+            "--b",
+            "0.22",
+            "--c",
+            "0.22",
+            "--seed",
+            "7",
+            "--order",
+            "sorted",
+            "--queries",
+            "triangle,clique4",
+        ])
+        .unwrap();
+        assert_eq!(
+            flags,
+            yaml::<RmatSpec>(
+                "scale: 12\nedge_factor: 8\na: 0.45\nb: 0.22\nc: 0.22\nseed: 7\norder: \
+                 sorted\nqueries: [triangle, clique4]"
+            )
+        );
+        assert_eq!(flags.order, RmatOrder::Sorted);
+        assert_eq!(flags.a.ppm(), 450_000);
+        assert_eq!(
+            flags.queries,
+            Some(vec![SnapQuery::Triangle, SnapQuery::Clique4])
+        );
+    }
+
+    #[test]
+    fn rmat_scale_and_edge_factor_outside_their_ranges_are_usage_errors() {
+        for scale in ["0", "27"] {
+            let message = refusal::<RmatSpec>(&["--scale", scale]);
+            assert!(
+                message.contains("--scale") && message.contains("1..=26"),
+                "{message}"
+            );
+        }
+        for scale in ["1", "26"] {
+            assert!(parse::<RmatSpec>(&["--scale", scale]).is_ok(), "{scale}");
+        }
+        assert!(parse::<RmatSpec>(&[]).is_err(), "--scale has no default");
+        let message = refusal::<RmatSpec>(&["--scale", "10", "--edge-factor", "0"]);
+        assert!(message.contains("--edge-factor"), "{message}");
+        assert!(parse::<RmatSpec>(&["--scale", "10", "--edge-factor", "1"]).is_ok());
+        assert!(parse::<RmatSpec>(&["--scale", "10", "--order", "random"]).is_err());
+        assert!(parse::<RmatSpec>(&["--scale", "10", "--queries", "triangle,path4"]).is_err());
+    }
+
+    #[test]
+    fn rmat_probability_flags_read_a_probability() {
+        let message = refusal::<RmatSpec>(&["--scale", "10", "--a", "0.1234567"]);
+        assert!(
+            message.contains("--a") && message.contains("whole number of millionths"),
+            "{message}"
+        );
+        let message = refusal::<RmatSpec>(&["--scale", "10", "--b", "1.5"]);
+        assert!(
+            message.contains("--b") && message.contains("outside [0, 1]"),
+            "{message}"
+        );
+        let message = refusal::<RmatSpec>(&["--scale", "10", "--c", "abc"]);
+        assert!(
+            message.contains("--c") && message.contains("is not a number"),
+            "{message}"
+        );
+        // A sum above one is the spec's `validate`, not the parser's: the
+        // flags parse and `bench gen` exits 1 with the message.
+        let flags: RmatSpec =
+            parse(&["--scale", "10", "--a", "0.5", "--b", "0.3", "--c", "0.3"]).unwrap();
+        assert!(flags.validate().unwrap_err().contains("d = -0.1"));
+    }
+
+    #[test]
     fn job_template_outside_the_range_is_a_usage_error() {
         for template in ["0", "34"] {
             let message = refusal::<JobSpec>(&["--template", template]);
@@ -3495,5 +3663,10 @@ mod clap_tests {
         assert_eq!(clap_names::<SnapQuery>(), queries);
         let orders: Vec<String> = H2oOrder::ALL.iter().map(|o| o.name().to_string()).collect();
         assert_eq!(clap_names::<H2oOrder>(), orders);
+        let rmat_orders: Vec<String> = RmatOrder::ALL
+            .iter()
+            .map(|o| o.name().to_string())
+            .collect();
+        assert_eq!(clap_names::<RmatOrder>(), rmat_orders);
     }
 }
