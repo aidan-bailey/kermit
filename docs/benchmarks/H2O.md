@@ -184,7 +184,8 @@ its structure, not a copy of it. It differs in these ways:
 
 ### Random numbers
 
-`kermit-generate/src/h2o/rng.rs` holds the generator, in-repo because `rand`'s `StdRng`
+`kermit-generate/src/rng.rs` (shared with R-MAT) holds the generator, and
+`kermit-generate/src/h2o/rng.rs` the streams drawn from it, in-repo because `rand`'s `StdRng`
 and its sampling algorithms are not value-stable across versions, and a generator's
 output must be a pure function of its spec (#74):
 
@@ -333,7 +334,8 @@ To regenerate, run `bench run --force <name>`, or delete the cache directory.
 | Test | What it validates | Gate |
 |------|-------------------|------|
 | `kermit-bench/src/definition.rs` (`h2o_*` and `an_unknown_h2o_order_fails_to_parse`) | `H2oOrder`'s names match their serde spelling and default to `shuffled`; an unknown order fails to parse and names `shuffled`; a spec parses with `seed` 108 and `order` `shuffled` and serialises to exactly that; `order: sorted` parses; `spec_hash` changes with `scale`, `seed` and `order`, and an omitted `seed` hashes as 108; 9,999,999 is rejected and 10,000,000 accepted | always |
-| `kermit-generate/src/h2o/rng.rs` | SplitMix64 reproduces `splitmix64.c`'s outputs for two seeds; three streams' first outputs are pinned and the twelve (column, step) streams differ; `bounded` matches a reference model, including a case that exercises Lemire's rejection loop, stays in range at n = 1, 2ᵏ and 2ᵏ ± 1, and passes a chi-square check on n = 10; `bounded(0)` panics; a shuffle is a permutation and, for 10 and 20 elements from seed 3, equals a reference model's output | always |
+| `kermit-generate/src/rng.rs` | SplitMix64 reproduces `splitmix64.c`'s outputs for two seeds; `bounded` matches a reference model, including a case that exercises Lemire's rejection loop, stays in range at n = 1, 2ᵏ and 2ᵏ ± 1, and passes a chi-square check on n = 10; `bounded(0)` panics; a shuffle is a permutation and, for 10 and 20 elements from seed 3, equals a reference model's output | always |
+| `kermit-generate/src/h2o/rng.rs` | Three streams' first outputs are pinned and the twelve (column, step) streams differ | always |
 | `kermit-generate/src/h2o/keys.rs` | The pool splits have the right sizes, including n = 7 where n / 10 = 0; the right-hand table is the shared and right-only keys with no duplicate; `x`'s column holds every shared and left-only key and no right-only key, and is a permutation at n = N; `matches` equals a `HashSet` count; `KeyPlan::new` rejects zero and oversize cardinalities and rows above `RowId::MAX`, and a deserialized plan is checked the same way (`small = 0` fails to parse); for 20 keys and seed 108 the pool, `x`'s column and the right-hand table equal a reference model's output; `for_scale` divides by 10⁶ and 10³ and rejects 999,999 | always |
 | `kermit-generate/tests/h2o.rs` | Six relations and three queries, in order, with the right columns and sizes; each `expected` equals a brute-force join over the written relations, in both orders; the reference plan's data digests and counts are pinned; the same spec reproduces and another seed differs; a sorted relation is its shuffled counterpart sorted; a plan with no left-only key generates | always |
 | `kermit/src/materialize.rs` (`h2o_cache_misses_hits_drifts_and_regenerates`) | A 1,000,000-row spec (below the floor, which `materialize` does not check) generates on a miss, is a hit the second time, raises `SpecDrift` after a seed change and regenerates under `force` | always |
@@ -353,8 +355,8 @@ To regenerate, run `bench run --force <name>`, or delete the cache directory.
 - R. Durstenfeld. *Algorithm 235: Random permutation.* CACM 7(7), 1964.
 - H2O.ai db-benchmark: <https://github.com/h2oai/db-benchmark>
 - Design: `docs/specs/2026-10-15-h2o-benchmark-design.md`
-- The generator: `kermit-generate/src/h2o/mod.rs`, `kermit-generate/src/h2o/rng.rs` and
-  `kermit-generate/src/h2o/keys.rs`
+- The generator: `kermit-generate/src/h2o/mod.rs`, `kermit-generate/src/h2o/rng.rs` (the
+  streams), `kermit-generate/src/h2o/keys.rs` and the shared `kermit-generate/src/rng.rs`
 - Sibling benchmark references: [`LUBM.md`](LUBM.md), [`WATDIV.md`](WATDIV.md),
   [`SNAP.md`](SNAP.md)
 

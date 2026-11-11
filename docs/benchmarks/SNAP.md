@@ -210,7 +210,7 @@ That is 667,129 triangles and 275,961 4-cliques in amazon, and 2,224,385 triangl
 
 ### How `expected` is computed
 
-Every query's `expected` comes from `kermit-generate/src/snap/counts.rs`, which reads
+Every query's `expected` comes from `kermit-generate/src/graph/counts.rs`, which reads
 only the parsed rows. It shares no code with the joins, so a bug in a trie, an
 intersection routine or an optimiser cannot make the count wrong in the same way.
 
@@ -285,7 +285,7 @@ instead of silently changing the data.
 |------|-------------------|------|
 | `kermit-bench/src/definition.rs` (`snap_*` unit tests) | Names round-trip through serde; each pinned source is an `https://snap.stanford.edu/` URL ending `<name>.ungraph.txt.gz` with a 64-hex digest; both spec forms parse; each bad combination is rejected; `spec_hash` changes with every field | always |
 | `kermit-generate/src/snap.rs` (parser tests) | Comments skipped; a malformed line names its number and text; self-loops and duplicates (exact and reversed) dropped and counted; rows symmetrised in file order; an edgeless file rejected with its counts; a gzipped list; the URL stem | always |
-| `kermit-generate/src/snap/counts.rs` | K₄ gives 24, 108, 84, 24 and C₄ gives 0, 32, 32, 0 (`triangle`, `path3`, `cycle4`, `clique4`); 50 seeded random graphs equal a fresh nested-loop count; an empty query list counts nothing | always |
+| `kermit-generate/src/graph/counts.rs` | K₄ gives 24, 108, 84, 24 and C₄ gives 0, 32, 32, 0 (`triangle`, `path3`, `cycle4`, `clique4`); 50 seeded random graphs equal a fresh nested-loop count; an empty query list counts nothing | always |
 | `kermit-generate/src/snap.rs` (`rules_are_the_spec_queries`, `a_local_fixture_generates_a_cache`) | Each rule parses and names only `edge`; a local fixture generates a cache whose `expected` values, extras and Parquet round-trip are right | always |
 | `kermit-generate/src/snap.rs` (`reference_counts_match_the_verified_values`) | Downloads amazon and dblp (8.6 MB) through `download_verified` and checks the eight values above through the parser and the oracle | network; skips with a note on stderr when the connection, DNS or a timeout fails (a `Download` error with no HTTP status); a 4xx/5xx status or a digest mismatch fails |
 | `kermit/tests/snap_generate.rs` | The fixture, generated through `kermit_generate::run`, joins to its `expected` count for all four queries on the three cells × every optimiser; two generations give byte-identical `edge.parquet`; `meta.json` round-trips | always |
@@ -310,7 +310,7 @@ served.
 - SNAP datasets: <https://snap.stanford.edu/data/>
 - Downloads: <https://snap.stanford.edu/data/bigdata/communities/>
 - Design: `docs/specs/2026-10-15-snap-benchmark-design.md`
-- The generator: `kermit-generate/src/snap.rs` and `kermit-generate/src/snap/counts.rs`
+- The generator: `kermit-generate/src/snap.rs` and `kermit-generate/src/graph/counts.rs`
 - Sibling benchmark references: [`LUBM.md`](LUBM.md), [`WATDIV.md`](WATDIV.md)
 
 ## Future work
