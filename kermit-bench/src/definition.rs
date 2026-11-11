@@ -635,6 +635,177 @@ impl SnapQuery {
     }
 }
 
+/// An LSQB scale factor (the LDBC SNB scale of LSQB's data sets).
+///
+/// `Example` is LDBC's tiny example data set, vendored with kermit; the other
+/// eight are the scale factors kermit pins a digest for. The canonical text
+/// ([`LsqbScale::as_str`]) is the YAML and command-line spelling, the text in
+/// the archive's file name and the text in the benchmark's name. YAML also
+/// accepts a number (`scale: 0.1`, `scale: 1`), which is formatted and matched
+/// against the canonical texts, and the spec always serialises the string, so
+/// `scale: 0.1` and `scale: "0.1"` have one `spec_hash`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
+pub enum LsqbScale {
+    /// LDBC's `example` data set (vendored; nothing is downloaded).
+    #[cfg_attr(feature = "clap", value(name = "example"))]
+    Example,
+    /// Scale factor 0.1.
+    #[cfg_attr(feature = "clap", value(name = "0.1"))]
+    Sf0_1,
+    /// Scale factor 0.3.
+    #[cfg_attr(feature = "clap", value(name = "0.3"))]
+    Sf0_3,
+    /// Scale factor 1.
+    #[cfg_attr(feature = "clap", value(name = "1"))]
+    Sf1,
+    /// Scale factor 3.
+    #[cfg_attr(feature = "clap", value(name = "3"))]
+    Sf3,
+    /// Scale factor 10.
+    #[cfg_attr(feature = "clap", value(name = "10"))]
+    Sf10,
+    /// Scale factor 30.
+    #[cfg_attr(feature = "clap", value(name = "30"))]
+    Sf30,
+    /// Scale factor 100.
+    #[cfg_attr(feature = "clap", value(name = "100"))]
+    Sf100,
+    /// Scale factor 300.
+    #[cfg_attr(feature = "clap", value(name = "300"))]
+    Sf300,
+}
+
+impl LsqbScale {
+    /// Every scale, smallest first.
+    pub const ALL: [LsqbScale; 9] = [
+        Self::Example,
+        Self::Sf0_1,
+        Self::Sf0_3,
+        Self::Sf1,
+        Self::Sf3,
+        Self::Sf10,
+        Self::Sf30,
+        Self::Sf100,
+        Self::Sf300,
+    ];
+
+    /// The canonical text: `example`, `0.1`, `0.3`, `1`, `3`, `10`, `30`,
+    /// `100` or `300`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            | Self::Example => "example",
+            | Self::Sf0_1 => "0.1",
+            | Self::Sf0_3 => "0.3",
+            | Self::Sf1 => "1",
+            | Self::Sf3 => "3",
+            | Self::Sf10 => "10",
+            | Self::Sf30 => "30",
+            | Self::Sf100 => "100",
+            | Self::Sf300 => "300",
+        }
+    }
+}
+
+impl std::fmt::Display for LsqbScale {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for LsqbScale {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        Self::ALL
+            .into_iter()
+            .find(|scale| scale.as_str() == text)
+            .ok_or_else(|| {
+                format!(
+                    "unknown LSQB scale factor {text:?}; expected one of {}",
+                    Self::ALL.map(Self::as_str).join(", ")
+                )
+            })
+    }
+}
+
+impl serde::Serialize for LsqbScale {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for LsqbScale {
+    /// A string, or a YAML integer or float: an integer is formatted with
+    /// `{}`, a float with `f64`'s shortest round-trip `{}` (`1.0` is `1`,
+    /// `0.1` is `0.1`), and the text is matched against [`LsqbScale::ALL`].
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ScaleVisitor;
+
+        impl serde::de::Visitor<'_> for ScaleVisitor {
+            type Value = LsqbScale;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("an LSQB scale factor, as a string or a number")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<LsqbScale, E> {
+                text.parse().map_err(E::custom)
+            }
+
+            fn visit_u64<E: serde::de::Error>(self, number: u64) -> Result<LsqbScale, E> {
+                format!("{number}").parse().map_err(E::custom)
+            }
+
+            fn visit_i64<E: serde::de::Error>(self, number: i64) -> Result<LsqbScale, E> {
+                format!("{number}").parse().map_err(E::custom)
+            }
+
+            fn visit_f64<E: serde::de::Error>(self, number: f64) -> Result<LsqbScale, E> {
+                format!("{number}").parse().map_err(E::custom)
+            }
+        }
+
+        deserializer.deserialize_any(ScaleVisitor)
+    }
+}
+
+/// One of LSQB's queries that kermit's Datalog can express: `q1` to `q4`
+/// (Q5 and Q6 need `!=`, and Q7 to Q9 are out of scope).
+///
+/// The YAML and command-line spelling is kebab case (`queries: [q2, q3]`);
+/// [`LsqbQuery::name`] returns it, and it is also the query's name in the
+/// generated `benchmark.yml`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
+#[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
+#[serde(rename_all = "kebab-case")]
+pub enum LsqbQuery {
+    /// A 9-join path from a country to a tag class.
+    Q1,
+    /// A 4-cycle: a comment replying to a post by a person the comment's
+    /// author knows.
+    Q2,
+    /// A triangle of `knows` edges between people in cities of one country.
+    Q3,
+    /// A star around a message: its tag, creator, a reply and a like.
+    Q4,
+}
+
+impl LsqbQuery {
+    /// Every query, in the default order a spec without `queries` uses.
+    pub const ALL: [LsqbQuery; 4] = [Self::Q1, Self::Q2, Self::Q3, Self::Q4];
+
+    /// The YAML, CLI and query name: `q1`, `q2`, `q3`, `q4`.
+    pub fn name(self) -> &'static str {
+        match self {
+            | Self::Q1 => "q1",
+            | Self::Q2 => "q2",
+            | Self::Q3 => "q3",
+            | Self::Q4 => "q4",
+        }
+    }
+}
+
 /// The smallest H2O scale: upstream's floor. Below N = 1e7, `small` (N / 1e6
 /// keys) has no left-only or right-only key.
 pub const H2O_MIN_SCALE: u32 = 10_000_000;
@@ -1969,6 +2140,94 @@ generator:
     }
 
     #[test]
+    fn lsqb_scales_parse_from_a_number_or_a_string() {
+        for (yaml, expected) in [
+            ("example", LsqbScale::Example),
+            ("0.1", LsqbScale::Sf0_1),
+            ("'0.1'", LsqbScale::Sf0_1),
+            ("0.3", LsqbScale::Sf0_3),
+            ("1", LsqbScale::Sf1),
+            ("1.0", LsqbScale::Sf1),
+            ("'1'", LsqbScale::Sf1),
+            ("3", LsqbScale::Sf3),
+            ("10", LsqbScale::Sf10),
+            ("30", LsqbScale::Sf30),
+            ("100", LsqbScale::Sf100),
+            ("100.0", LsqbScale::Sf100),
+            ("300", LsqbScale::Sf300),
+            ("'300'", LsqbScale::Sf300),
+        ] {
+            let parsed: LsqbScale =
+                serde_yaml::from_str(yaml).unwrap_or_else(|e| panic!("{yaml}: {e}"));
+            assert_eq!(parsed, expected, "scale: {yaml}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_lsqb_scale_names_the_accepted_values() {
+        for bad in ["0.2", "1000", "2", "-1", "'x'", "''", "Example"] {
+            let err = serde_yaml::from_str::<LsqbScale>(bad)
+                .expect_err(bad)
+                .to_string();
+            assert!(err.contains("unknown LSQB scale factor"), "{bad}: {err}");
+            assert!(
+                err.contains("expected one of example, 0.1, 0.3, 1, 3, 10, 30, 100, 300"),
+                "{bad}: {err}"
+            );
+        }
+        // The text names the offending value, and `FromStr` gives the whole
+        // message.
+        assert_eq!(
+            "0.2".parse::<LsqbScale>().unwrap_err(),
+            "unknown LSQB scale factor \"0.2\"; expected one of example, 0.1, 0.3, 1, 3, 10, 30, \
+             100, 300"
+        );
+        let err = serde_yaml::from_str::<LsqbScale>("1000")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("\"1000\""), "{err}");
+    }
+
+    #[test]
+    fn lsqb_scales_serialise_to_their_canonical_text() {
+        // The documented spellings, in the documented order.
+        assert_eq!(LsqbScale::ALL.map(LsqbScale::as_str), [
+            "example", "0.1", "0.3", "1", "3", "10", "30", "100", "300"
+        ]);
+        for scale in LsqbScale::ALL {
+            let yaml = serde_yaml::to_string(&scale).unwrap();
+            // A number-like text is quoted, so the YAML is always a string, and
+            // it reads back as the same variant.
+            assert_eq!(
+                serde_yaml::from_str::<String>(&yaml).unwrap(),
+                scale.as_str(),
+                "{yaml}"
+            );
+            assert_eq!(serde_yaml::from_str::<LsqbScale>(&yaml).unwrap(), scale);
+            assert_eq!(scale.to_string(), scale.as_str());
+            assert_eq!(scale.as_str().parse::<LsqbScale>().unwrap(), scale);
+        }
+    }
+
+    #[test]
+    fn lsqb_query_names_match_their_serde_spelling() {
+        for query in LsqbQuery::ALL {
+            assert_eq!(
+                serde_yaml::to_string(&query).unwrap().trim_end(),
+                query.name()
+            );
+            let parsed: LsqbQuery = serde_yaml::from_str(query.name()).unwrap();
+            assert_eq!(parsed, query);
+        }
+        // The documented spellings, in the documented order.
+        assert_eq!(LsqbQuery::ALL.map(LsqbQuery::name), [
+            "q1", "q2", "q3", "q4"
+        ]);
+        assert!(serde_yaml::from_str::<LsqbQuery>("q5").is_err());
+        assert!(serde_yaml::from_str::<LsqbQuery>("Q1").is_err());
+    }
+
+    #[test]
     fn h2o_order_names_match_their_serde_spelling() {
         for order in H2oOrder::ALL {
             assert_eq!(
@@ -2754,5 +3013,15 @@ mod clap_tests {
         assert_eq!(clap_names::<SnapQuery>(), queries);
         let orders: Vec<String> = H2oOrder::ALL.iter().map(|o| o.name().to_string()).collect();
         assert_eq!(clap_names::<H2oOrder>(), orders);
+        let scales: Vec<String> = LsqbScale::ALL
+            .iter()
+            .map(|s| s.as_str().to_string())
+            .collect();
+        assert_eq!(clap_names::<LsqbScale>(), scales);
+        let lsqb_queries: Vec<String> = LsqbQuery::ALL
+            .iter()
+            .map(|q| q.name().to_string())
+            .collect();
+        assert_eq!(clap_names::<LsqbQuery>(), lsqb_queries);
     }
 }
