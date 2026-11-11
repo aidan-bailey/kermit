@@ -2266,8 +2266,7 @@ generator:
         ]);
         for scale in LsqbScale::ALL {
             let yaml = serde_yaml::to_string(&scale).unwrap();
-            // A number-like text is quoted, so the YAML is always a string, and
-            // it reads back as the same variant.
+            // It reads back as the same variant.
             assert_eq!(
                 serde_yaml::from_str::<String>(&yaml).unwrap(),
                 scale.as_str(),
@@ -2277,6 +2276,17 @@ generator:
             assert_eq!(scale.to_string(), scale.as_str());
             assert_eq!(scale.as_str().parse::<LsqbScale>().unwrap(), scale);
         }
+        // `serde_yaml` reads an unquoted `0.1` back as a string too, so the
+        // round trip above cannot tell a quoted scale from a number: pin the
+        // exact text. These fail if `Serialize` writes a number.
+        assert_eq!(serde_yaml::to_string(&LsqbScale::Sf0_1).unwrap(), "'0.1'\n");
+        assert_eq!(serde_yaml::to_string(&LsqbScale::Sf1).unwrap(), "'1'\n");
+        assert_eq!(
+            serde_yaml::to_string(&LsqbScale::Example).unwrap(),
+            "example\n"
+        );
+        let spec = serde_yaml::to_string(&lsqb(LsqbScale::Sf1, None)).unwrap();
+        assert!(spec.contains("scale: '1'"), "{spec}");
     }
 
     #[test]
@@ -2329,6 +2339,9 @@ generator:
             let (a, b) = (lsqb_definition(a), lsqb_definition(b));
             assert_eq!(a.generator, Some(lsqb(expected, None)));
             assert_eq!(a.generator, b.generator);
+            // The hashes agree because the parsed specs do; that `Serialize`
+            // writes the canonical text is pinned by
+            // `lsqb_scales_serialise_to_their_canonical_text`.
             assert_eq!(
                 a.generator.unwrap().spec_hash(),
                 b.generator.unwrap().spec_hash()
