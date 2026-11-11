@@ -101,8 +101,10 @@ binary at `d8e9d9d2`) reproduced the published Q1–Q4 counts at SF 0.1, 1 and 1
 cell it ran, and DuckDB's own `count(*)` over the same relations agreed. Rows over the 17
 relations: SF 0.1 2.35 M, SF 1 26.2 M, SF 10 259.6 M. Peak memory of `bench probe`: SF 1,
 all four cells in one process, 2.3 GB; SF 10, Q2–Q4, ColumnTrie 5.3 GB and TreeTrie
-13.5 GB. ColumnTrie under `cost-based`: SF 1 Q1 48.5 s (222 M answers), every other query
-under 1 s; SF 10 Q2 5.7 s, Q3 15.4 s, Q4 2.6 s.
+13.5 GB; SF 10, HashTrie Q2–Q3, 9.5 GB; SF 10, ColumnTrie Q1 alone, 2.9 GB. ColumnTrie
+under `cost-based`: SF 1 Q1 48.5 s (222 M answers), every other query under 1 s; SF 10 Q1
+820.7 s (3.11 B answers, 3.8 M answers/s), Q2 5.7 s, Q3 15.4 s, Q4 2.6 s. HashTrie at
+SF 10: Q2 5.6 s, Q3 12.9 s.
 
 ## Workload
 
