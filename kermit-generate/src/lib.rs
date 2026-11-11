@@ -4,8 +4,9 @@
 //! generators in this crate build their relations themselves (a synthetic
 //! schema, a downloaded graph, a database dump) and write them straight to
 //! Parquet. What every such generator needs is here once, so that each adds
-//! only its own module: `pub mod h2o;`, `pub mod snap;` and `pub mod job;`,
-//! added by the issues that introduce them (#95, #96 and #97).
+//! only its own module: `pub mod h2o;`, `pub mod snap;`, `pub mod job;` and
+//! `pub mod rmat;`, added by the issues that introduce them (#95, #96, #97 and
+//! the R-MAT one).
 //!
 //! The shared layer is:
 //!
@@ -61,6 +62,7 @@
 //!   oracle, shared by the graph benchmarks (SNAP, R-MAT).
 //! - [`h2o`]: the join task of H2O.ai's db-benchmark (#95).
 //! - [`job`]: the Join Order Benchmark over IMDb (#97).
+//! - [`rmat`]: R-MAT synthetic graphs.
 //! - [`snap`]: SNAP community graphs (#96).
 #![deny(missing_docs)]
 
@@ -70,6 +72,7 @@ pub mod h2o;
 pub mod job;
 mod meta;
 mod output_dir;
+pub mod rmat;
 mod rng;
 mod run;
 mod sink;
