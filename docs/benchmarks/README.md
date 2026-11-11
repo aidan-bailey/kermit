@@ -27,10 +27,16 @@ the canonical template every benchmark doc follows.
   at generation so kermit runs JOB's real joins. The join-ordering
   workload, and the natural evaluation of the cost-based optimiser and
   free per-query index orders.
+- [R-MAT](RMAT.md) — synthetic R-MAT graphs (Chakrabarti, Zhan and Faloutsos,
+  SDM 2004) as one symmetric `edge` relation, with SNAP's four graph-pattern
+  queries (`triangle`, `path3`, `cycle4`, `clique4`) and exact counts. Skew
+  (`a`, `b`, `c`) and size (`scale`, `edge_factor`) are parameters, so one
+  generator covers in-cache to DRAM sizes at uniform to Graph500 skew; the
+  thesis's scale and skew workload, which supersedes Oxford DSI.
 
 ## How every benchmark is run
 
-Every benchmark here runs the same way (report schema 5). `bench run` reads each relation a query names once into a flat catalog and builds no structure at load. Each query then builds, and times as `build`, only the indexes its plan reads: an index is a relation filtered by the query's constants and repeated variables, with its columns in plan order, copied once from the catalog. A constant is therefore a filter on a build, not a view in the join. A benchmark whose queries carry constants (LUBM, WatDiv) builds smaller indexes than the whole relation; one without them (SNAP, H2O, JOB) builds each relation whole, in plan order. See [`docs/specs/2026-10-22-per-query-index-build-design.md`](../specs/2026-10-22-per-query-index-build-design.md) and [`benchmarking-architecture.md`](../specs/benchmarking-architecture.md).
+Every benchmark here runs the same way (report schema 5). `bench run` reads each relation a query names once into a flat catalog and builds no structure at load. Each query then builds, and times as `build`, only the indexes its plan reads: an index is a relation filtered by the query's constants and repeated variables, with its columns in plan order, copied once from the catalog. A constant is therefore a filter on a build, not a view in the join. A benchmark whose queries carry constants (LUBM, WatDiv) builds smaller indexes than the whole relation; one without them (SNAP, H2O, JOB, R-MAT) builds each relation whole, in plan order. See [`docs/specs/2026-10-22-per-query-index-build-design.md`](../specs/2026-10-22-per-query-index-build-design.md) and [`benchmarking-architecture.md`](../specs/benchmarking-architecture.md).
 
 ## Cross-benchmark comparison
 
@@ -38,19 +44,19 @@ Rows cluster by purpose: workload-shape rows describe what the workload
 looks like; verification rows describe how a run is checked for correctness;
 operational rows describe how it actually runs.
 
-| Dimension | LUBM | WatDiv | SNAP | H2O | JOB |
-|---|---|---|---|---|---|
-| Query count per dataset | 14 | ~12 400 per stress file (12 committed files) | 4 per graph (`triangle`, `path3`, `cycle4`, `clique4`) | 3 per scale (`q1`, `q2`, `q5`) | 113 in 33 templates; one benchmark per template |
-| Authoring | Hand-designed for specific OWL features | Mechanically generated from templates | Four hand-chosen graph patterns over a downloaded real graph | Three of db-benchmark's join questions, each over its own projection of one synthetic fact table | Hand-written SQL (Leis et al. 2015), translated mechanically to Datalog |
-| Predicate arity | All binary + unary type lookups | All binary | One relation, `edge`, binary | Unary and binary: `small`, `medium`, `big` and `x_id3` hold one key column, `x_id1` and `x_id2` two | Mixed: an alias's join columns, plus a carried `id` unless `id` is itself a join column |
-| Inference required | OWL-Lite (subClassOf, subPropertyOf, transitivity, inverseOf, realisation) | None — data is pre-materialised | None — the edge list is symmetrised and cleaned, not inferred over | None — the keys are integers already | None — relational data; filters applied at generation |
-| Triangle queries | **Q2, Q9 — explicit hand-designed** | Incidental (e.g. q0010 sharing a country variable) | **`triangle` and `clique4` explicit**; `cycle4` counts closed 4-step walks | None — all three queries are acyclic key/foreign-key joins | None designed — the workload targets join ordering over key/foreign-key joins |
-| Self-joins | None | Yes (e.g. `friendof(V_v2, V_v2)`) | **Every query** (all atoms are `edge`) | None | Yes, through aliases (`info_type` under two aliases); no repeated variable within an atom |
-| Result oracle | Paper Table 3, manually transcribed | None — vendored binary emits no `.desc` | **Generator-computed `expected` for every query**, by an oracle that shares no code with the joins | **Generator-computed `expected` for every query**, from a bitmap count that shares no code with the joins; the tests check it against a brute-force join | **DuckDB `COUNT(*)` of each original query, independent of kermit** |
-| Reproducibility | Deterministic per `(seed, scale)` | Non-deterministic; tag-based snapshots | Deterministic: the `.gz` is pinned by SHA-256; Parquet bytes are stable per build | Deterministic per `(scale, seed, order)` from an in-repo random-number generator; the generator is pinned by golden digests of a small plan; Parquet bytes are stable per build | Deterministic per `(template, dump, query commit)`; byte-identical regeneration; Parquet bytes are stable per build |
-| Sandbox | — | bwrap required (or `--no-bwrap`) | — | — | — (DuckDB runs unsandboxed, under a 4 GB memory limit) |
-| Vendored asset | Committed (~2.9 MB jar) | Committed (~360 KB binary) | None — downloaded from snap.stanford.edu (4–11 MB, SHA-256 checked) | None — generated by kermit, nothing downloaded | None — pinned by SHA-256, fetched on first use (1.26 GB dump) |
-| Pipeline command | `kermit bench gen lubm` | `kermit bench gen watdiv` | `kermit bench gen snap` | `kermit bench gen h2o` | `kermit bench gen job` |
+| Dimension | LUBM | WatDiv | SNAP | H2O | JOB | RMAT |
+|---|---|---|---|---|---|---|
+| Query count per dataset | 14 | ~12 400 per stress file (12 committed files) | 4 per graph (`triangle`, `path3`, `cycle4`, `clique4`) | 3 per scale (`q1`, `q2`, `q5`) | 113 in 33 templates; one benchmark per template | 4 per graph (`triangle`, `path3`, `cycle4`, `clique4`), or any subset through `queries` |
+| Authoring | Hand-designed for specific OWL features | Mechanically generated from templates | Four hand-chosen graph patterns over a downloaded real graph | Three of db-benchmark's join questions, each over its own projection of one synthetic fact table | Hand-written SQL (Leis et al. 2015), translated mechanically to Datalog | SNAP's four graph patterns over a synthetic R-MAT graph, drawn from the SDM 2004 model |
+| Predicate arity | All binary + unary type lookups | All binary | One relation, `edge`, binary | Unary and binary: `small`, `medium`, `big` and `x_id3` hold one key column, `x_id1` and `x_id2` two | Mixed: an alias's join columns, plus a carried `id` unless `id` is itself a join column | One relation, `edge`, binary |
+| Inference required | OWL-Lite (subClassOf, subPropertyOf, transitivity, inverseOf, realisation) | None — data is pre-materialised | None — the edge list is symmetrised and cleaned, not inferred over | None — the keys are integers already | None — relational data; filters applied at generation | None — the graph is drawn, symmetrised and ordered, not inferred over |
+| Triangle queries | **Q2, Q9 — explicit hand-designed** | Incidental (e.g. q0010 sharing a country variable) | **`triangle` and `clique4` explicit**; `cycle4` counts closed 4-step walks | None — all three queries are acyclic key/foreign-key joins | None designed — the workload targets join ordering over key/foreign-key joins | **`triangle` and `clique4` explicit**; `cycle4` counts closed 4-step walks, as in SNAP |
+| Self-joins | None | Yes (e.g. `friendof(V_v2, V_v2)`) | **Every query** (all atoms are `edge`) | None | Yes, through aliases (`info_type` under two aliases); no repeated variable within an atom | **Every query** (all atoms are `edge`) |
+| Result oracle | Paper Table 3, manually transcribed | None — vendored binary emits no `.desc` | **Generator-computed `expected` for every query**, by an oracle that shares no code with the joins | **Generator-computed `expected` for every query**, from a bitmap count that shares no code with the joins; the tests check it against a brute-force join | **DuckDB `COUNT(*)` of each original query, independent of kermit** | **Generator-computed `expected` for every query**, by SNAP's oracle, which shares no code with the joins; the tests check it against a dense-matrix count |
+| Reproducibility | Deterministic per `(seed, scale)` | Non-deterministic; tag-based snapshots | Deterministic: the `.gz` is pinned by SHA-256; Parquet bytes are stable per build | Deterministic per `(scale, seed, order)` from an in-repo random-number generator; the generator is pinned by golden digests of a small plan; Parquet bytes are stable per build | Deterministic per `(template, dump, query commit)`; byte-identical regeneration; Parquet bytes are stable per build | Deterministic per `(scale, edge_factor, a, b, c, seed, order)` from an in-repo random-number generator; pinned by golden digests of a small plan; Parquet bytes are stable per build |
+| Sandbox | — | bwrap required (or `--no-bwrap`) | — | — | — (DuckDB runs unsandboxed, under a 4 GB memory limit) | — |
+| Vendored asset | Committed (~2.9 MB jar) | Committed (~360 KB binary) | None — downloaded from snap.stanford.edu (4–11 MB, SHA-256 checked) | None — generated by kermit, nothing downloaded | None — pinned by SHA-256, fetched on first use (1.26 GB dump) | None — generated by kermit, nothing downloaded |
+| Pipeline command | `kermit bench gen lubm` | `kermit bench gen watdiv` | `kermit bench gen snap` | `kermit bench gen h2o` | `kermit bench gen job` | `kermit bench gen rmat` |
 
 Cell conventions: `—` for "inapplicable"; `None` when the value is genuinely
 zero/empty (e.g. LUBM has no self-joins by design); bold marks a row's most
