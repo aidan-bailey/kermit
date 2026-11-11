@@ -362,12 +362,19 @@ fn the_reference_plan_counts_match_a_dense_matrix_count() {
                 if query == "clique4" {
                     cliques_seen += count;
                 } else {
-                    assert!(count > 0, "{query} {} {order:?}: nothing is counted", skew.0);
+                    assert!(
+                        count > 0,
+                        "{query} {} {order:?}: nothing is counted",
+                        skew.0
+                    );
                 }
             }
         }
     }
-    assert!(cliques_seen > 0, "no skew has a 4-clique, so clique4 is never exercised");
+    assert!(
+        cliques_seen > 0,
+        "no skew has a 4-clique, so clique4 is never exercised"
+    );
 }
 
 #[test]
@@ -402,12 +409,24 @@ fn sorted_rows_are_the_shuffled_rows_sorted() {
         // and every count are the same.
         let record = |out: &Output| {
             let e = &out.meta.extras;
-            (e.draws, e.self_loops, e.duplicates, e.rounds, e.vertices_with_edges, e.max_degree)
+            (
+                e.draws,
+                e.self_loops,
+                e.duplicates,
+                e.rounds,
+                e.vertices_with_edges,
+                e.max_degree,
+            )
         };
         assert_eq!(record(&sorted), record(&shuffled), "{}", skew.0);
         for query in SnapQuery::ALL {
             let name = query.name();
-            assert_eq!(sorted.expected(name), shuffled.expected(name), "{name} {}", skew.0);
+            assert_eq!(
+                sorted.expected(name),
+                shuffled.expected(name),
+                "{name} {}",
+                skew.0
+            );
         }
     }
 }
@@ -449,4 +468,113 @@ fn a_query_subset_keeps_its_order_and_its_counts() {
     }
     // The subset changes the queries, not the graph.
     assert_eq!(subset.edges, all.edges);
+}
+
+/// The SHA-256 of an `edge` relation's data, not of its file (the Parquet
+/// footer records the `parquet` crate's version): every value of
+/// `as_flat()`, in order, as `(v as u64).to_le_bytes()`.
+fn digest(tuples: &Tuples) -> String {
+    let mut hasher = Sha256::new();
+    for &value in tuples.as_flat() {
+        hasher.update((value as u64).to_le_bytes());
+    }
+    hex(&hasher.finalize())
+}
+
+/// Lowercase hex, as `bench fetch` compares digests.
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        write!(out, "{byte:02x}").expect("writing to a String never fails");
+    }
+    out
+}
+
+/// Prints the lines of `GOLDEN`, skew by skew and `shuffled` before
+/// `sorted`, for pasting. Run it by hand, with
+/// `cargo test -p kermit-generate --test rmat print_golden_digests -- --ignored
+/// --nocapture`, only when the generator's output has changed on purpose.
+#[test]
+#[ignore = "prints the golden digests; run by hand when the output changes on purpose"]
+fn print_golden_digests() {
+    for skew in SKEWS {
+        for order in RmatOrder::ALL {
+            let out = generate(skew, SEED, order, None);
+            println!(
+                "    (\"{}\", \"{}\", \"{}\"),",
+                skew.0,
+                order.name(),
+                digest(&out.edges)
+            );
+        }
+    }
+}
+
+/// The reference plan's `edge` data under each skew and order (name, order,
+/// SHA-256 of the values, see [`digest`]), as `print_golden_digests` prints
+/// them.
+const GOLDEN: [(&str, &str, &str); 6] = [
+    (
+        "uniform",
+        "shuffled",
+        "b91e084d555636a87a0f338434c79bd5386a0c38ce19de2d3bad96084dc6c1a9",
+    ),
+    (
+        "uniform",
+        "sorted",
+        "7c3b172e353d26f14a106bc9100da4dcb2902c42660fe2abe5e47cf074fcb6d5",
+    ),
+    (
+        "mild",
+        "shuffled",
+        "cf3b61ed7e9fa31890a81ad906b212f05720add8fbde546e65339b6e41ff441f",
+    ),
+    (
+        "mild",
+        "sorted",
+        "65f199c6a94c5125f6e419ec6e68c3db7247ae095c6134843444e3b5376f62ad",
+    ),
+    (
+        "graph500",
+        "shuffled",
+        "87a6c6ee0ae02ef1f68c7b0a1dcc5e26f58edc1535a8d2ff80f00de69212964d",
+    ),
+    (
+        "graph500",
+        "sorted",
+        "d0e446ca4ba9b56c1d2ade899ebb58bc37711d236d78423f71994d1c2caf43f9",
+    ),
+];
+
+/// Pins the reference plan's data, under three skews and both orders, to the
+/// digests of the generator's own output at the commit that introduced them.
+/// The counts are pinned separately, to an independent dense-matrix count
+/// (`the_reference_plan_counts_match_a_dense_matrix_count`).
+///
+/// If these digests must change, the generator's output changed: bump
+/// `META_SCHEMA_VERSION` and add an `rmat` floor to `OUTDATED_BEFORE`
+/// (`kermit-rdf/src/generator.rs`), so that caches generated before the
+/// change are reported as outdated rather than passing as hits. Then run
+/// `print_golden_digests` and paste its lines.
+#[test]
+fn the_reference_plan_matches_its_golden_digests() {
+    let mut distinct = HashSet::new();
+    for (skew_name, order_name, expected) in GOLDEN {
+        let skew = *SKEWS
+            .iter()
+            .find(|skew| skew.0 == skew_name)
+            .unwrap_or_else(|| panic!("no skew named {skew_name}"));
+        let order = RmatOrder::ALL
+            .into_iter()
+            .find(|order| order.name() == order_name)
+            .unwrap_or_else(|| panic!("no order named {order_name}"));
+        let out = generate(skew, SEED, order, None);
+        assert_eq!(digest(&out.edges), expected, "{skew_name} {order_name}");
+        distinct.insert(expected);
+    }
+    // Six cells, six different data: the pin tells every skew and both
+    // orders apart.
+    assert_eq!(GOLDEN.len(), 6);
+    assert_eq!(distinct.len(), 6);
 }
