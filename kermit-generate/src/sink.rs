@@ -190,8 +190,8 @@ impl std::fmt::Debug for RelationWriter<'_> {
     }
 }
 
-/// One relation of a [`RelationWriters`]: its writer, its header and its
-/// final path.
+/// One relation being written: its writer, its header and its final path.
+/// [`RelationWriter`] holds one, and [`RelationWriters`] one per relation.
 struct OpenRelation {
     writer: ParquetWriter,
     header: RelationHeader,
@@ -707,6 +707,10 @@ mod tests {
         assert!(
             !left.contains(&"gamma.parquet.part".to_string()),
             "gamma's .part was left: {left:?}"
+        );
+        assert!(
+            !left.contains(&"gamma.parquet".to_string()),
+            "gamma was finished: {left:?}"
         );
         assert!(left.contains(&"alpha.parquet".to_string()), "{left:?}");
     }
