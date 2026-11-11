@@ -346,14 +346,16 @@ pub struct JobSpec {
 #[cfg_attr(feature = "clap", derive(clap::Args))]
 pub struct RmatSpec {
     /// `log2` of the vertex count: the graph has 2^`scale` vertices. `1` to
-    /// [`RMAT_MAX_SCALE`].
+    /// [`RMAT_MAX_SCALE`] parses, but scales 1 and 2 never validate (their
+    /// vertex pairs are too few for even an edge factor of 1 to stay within
+    /// half of them), so 3 is the smallest usable scale.
     #[cfg_attr(
         feature = "clap",
         arg(
             long,
             value_name = "N",
             value_parser = clap::value_parser!(u32).range(1..=i64::from(RMAT_MAX_SCALE)),
-            help = "log2 of the vertex count: 2^N vertices (1 to 26)"
+            help = "log2 of the vertex count: 2^N vertices (3 to 26; 1 and 2 are too small)"
         )
     )]
     pub scale: u32,
@@ -985,8 +987,9 @@ pub const DEFAULT_RMAT_EDGE_FACTOR: u32 = 16;
 /// `GeneratorSpec::Rmat`'s default `seed`.
 pub const DEFAULT_RMAT_SEED: u32 = 1;
 
-/// The largest R-MAT scale: 2^26 vertices, so that every vertex id fits the
-/// 32 bits an edge key packs it into.
+/// The largest R-MAT scale: 2^26 vertices. It is the spec's choice; the 32-bit
+/// packing of an edge key would allow up to 32, and guarantees every vertex id
+/// fits at 26.
 pub const RMAT_MAX_SCALE: u32 = 26;
 
 /// The row order of the `edge` relation an R-MAT generator writes.
