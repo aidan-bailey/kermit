@@ -14,6 +14,10 @@
 //! - [`LsqbSource`]: where the archive comes from.
 
 mod pins;
+// The table mapping is read by the generator's streaming pass (Story 4),
+// which removes this allow; until then only its tests use it.
+#[allow(dead_code)]
+mod schema;
 
 use kermit_bench::LsqbScale;
 pub use pins::{archive_sha256, published_count, COUNTS_SOURCE, LDBC_BASE, VENDORED_SHA256};
