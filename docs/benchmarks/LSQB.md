@@ -408,10 +408,10 @@ on the vendored example or on bytes a test serves itself on loopback.
 | `kermit-generate/tests/lsqb_errors.rs` (`a_remote_archive_on_loopback_generates`) | A `Remote` source on a loopback server generates, and its downloaded archive is deleted afterwards | always; loopback only |
 | `kermit-generate/tests/lsqb_errors.rs` (`a_wrong_digest_is_refused_and_leaves_no_meta`) | A wrong digest fails with `BenchError::Integrity` and leaves no `meta.json` | always; loopback only |
 | `kermit/tests/lsqb_generate.rs` (`every_cell_answers_the_example_counts`) | `example`, generated into `bench_dir(…)`, then `assert_every_cell_answers_expected`: every query verified on every cell under every optimiser | always |
-| `kermit/tests/cli_lsqb_gen.rs` (`bench_gen_lsqb_example_writes_a_cache`) | `bench gen lsqb --scale example` end to end (`XDG_CACHE_HOME`, `KERMIT_WORKSPACE`, `CRITERION_HOME`) | always |
+| `kermit/tests/cli_lsqb_gen.rs` (`bench_gen_lsqb_example_writes_a_cache`) | `bench gen lsqb --scale example` end to end (`XDG_CACHE_HOME`, `KERMIT_WORKSPACE`, `CRITERION_HOME`) | Linux |
 | `kermit/tests/cli_lsqb_gen.rs` (`a_mirror_serving_the_wrong_bytes_fails_on_the_digest`) | `--scale 0.1 --lsqb-mirror http://127.0.0.1:…` serving wrong bytes requests `/social-network-sf0.1-merged-fk.tar.zst`, fails on the digest and leaves no cache | Linux; loopback only, no internet |
 | `kermit/tests/cli_lsqb_gen.rs` (`the_mirror_environment_variable_is_read`) | `KERMIT_LSQB_MIRROR` does the same as `--lsqb-mirror` | Linux; loopback only, no internet |
-| `kermit/tests/cli_lsqb_gen.rs` (`a_mirror_that_is_not_http_is_refused`) | A non-`http(s)` mirror is refused, naming `--lsqb-mirror` | always |
+| `kermit/tests/cli_lsqb_gen.rs` (`a_mirror_that_is_not_http_is_refused`) | A non-`http(s)` mirror is refused, naming `--lsqb-mirror` | Linux |
 | `kermit/src/kinds/lsqb.rs` (`bench_name_follows_the_scale_and_the_tag`) | The bench name is `lsqb-sf<scale>-<tag>`, with the scale's canonical text (`lsqb-sf0.1-dev`, `lsqb-sfexample-dev`) | always |
 | `kermit/src/kinds/lsqb.rs` (`preflight_resolves_the_example_to_the_vendored_archive`) | `example` resolves to the vendored archive, with or without a mirror | always |
 | `kermit/src/kinds/lsqb.rs` (`preflight_resolves_a_scale_to_its_url_and_pinned_digest`) | A scale resolves to LDBC's URL and its pinned digest; a mirror replaces the host, a trailing `/` is trimmed and the digest is unchanged | always |
