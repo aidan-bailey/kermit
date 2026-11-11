@@ -10,7 +10,10 @@
 //! The server records the path of every request, so a test can tell which
 //! archive a mirror was asked for.
 
+mod common;
+
 use {
+    common::{cli::kermit_bin, lsqb::EXAMPLE_COUNTS},
     kermit_bench::{BenchmarkDefinition, LsqbScale},
     kermit_generate::lsqb::{archive_sha256, COUNTS_SOURCE, VENDORED_SHA256},
     std::{
@@ -26,8 +29,6 @@ use {
 
 /// The path a mirror is asked for at SF 0.1.
 const ARCHIVE_PATH: &str = "/social-network-sf0.1-merged-fk.tar.zst";
-
-fn kermit_bin() -> PathBuf { PathBuf::from(env!("CARGO_BIN_EXE_kermit")) }
 
 fn skip_unsupported() -> bool {
     if cfg!(not(target_os = "linux")) {
@@ -254,7 +255,7 @@ fn bench_gen_lsqb_example_writes_a_cache() {
         .into_iter()
         .map(|q| (q.name, q.expected))
         .collect();
-    let want: Vec<(String, Option<u64>)> = [("q1", 8), ("q2", 3), ("q3", 6), ("q4", 8)]
+    let want: Vec<(String, Option<u64>)> = EXAMPLE_COUNTS
         .into_iter()
         .map(|(name, count)| (name.to_string(), Some(count)))
         .collect();

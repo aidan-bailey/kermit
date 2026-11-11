@@ -8,6 +8,8 @@ pub mod cli;
 pub mod generated;
 #[allow(dead_code)]
 pub mod job;
+#[allow(dead_code)]
+pub mod lsqb;
 pub mod macros;
 #[allow(dead_code)]
 pub mod oracle;

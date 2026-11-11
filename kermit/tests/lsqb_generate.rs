@@ -14,7 +14,10 @@
 mod common;
 
 use {
-    common::generated::{assert_every_cell_answers_expected, bench_dir},
+    common::{
+        generated::{assert_every_cell_answers_expected, bench_dir},
+        lsqb::EXAMPLE_COUNTS,
+    },
     kermit_bench::{BenchmarkDefinition, LsqbScale},
     kermit_generate::{
         lsqb::{LsqbGenerator, LsqbSource},
@@ -27,9 +30,6 @@ use {
 /// The benchmark name the generation uses; `kermit_generate::run` requires the
 /// output directory's last component to equal it.
 const BENCH_NAME: &str = "lsqb-sfexample-test";
-
-/// The example's published counts, in query order.
-const EXAMPLE_COUNTS: [(&str, u64); 4] = [("q1", 8), ("q2", 3), ("q3", 6), ("q4", 8)];
 
 /// Every query returns its `expected` count on every cell, under every
 /// optimiser, over all 17 relations of the example.
