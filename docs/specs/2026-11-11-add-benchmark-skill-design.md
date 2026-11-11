@@ -152,8 +152,9 @@ person reviews it; it is committed.
 A step that does not apply says why in its "Where" cell.
 
 **Phases 1–5**, in recipe order. Each ends with its crate-scoped checks, a
-commit by path, the row's "Done" cell filled with the commit hash, and a pause
-for the person.
+commit by path, the row's "Done" cell filled with that commit's hash by a
+commit of the note alone (a commit cannot hold its own hash, so the note is
+never behind the branch), and a pause for the person.
 
 | Phase | Recipe steps | Checks |
 |---|---|---|

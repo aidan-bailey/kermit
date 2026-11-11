@@ -30,11 +30,11 @@ and what kermit's measurements gain from it.>
 
 One row per step of `kind.md`'s recipe. "Where" names the files and items; a
 step that does not apply says why. "Done" holds the short hash of the commit
-that met the step.
+that met the step, recorded by a commit of this note alone right after it.
 
 | Step | Where it is met | Phase | Done |
 |---|---|---|---|
-| 0 Classify | <D1> | 0 | <this note's commit> |
+| 0 Classify | <D1> | 0 | |
 | 1 Spec | <`kermit-bench/src/definition.rs`: …> | 2 | |
 | 2 Generator | <module, shared-code move if any> | 1, 3 | |
 | 3 Answer counts | <D2's code> | 3 | |

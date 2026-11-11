@@ -44,8 +44,9 @@ cargo test -p kermit-bench --test spec_hashes -- --ignored --nocapture
 Copy the new file's `(file, hash)` entry into `COMMITTED` in
 `kermit-bench/tests/spec_hashes.rs` (the table is sorted by file name), raise
 `kermit-bench/tests/spec_hashes.rs::COMMITTED_SPEC_COUNT` by one and add the
-file to its doc comment's list. Then `cargo test -p kermit-bench --test
-spec_hashes` passes.
+file to its doc comment's list. The printer writes each entry on one line;
+format with nightly rustfmt (`SKILL.md`, Toolchain) to get the table's layout.
+Then `cargo test -p kermit-bench --test spec_hashes` passes.
 
 ## 4. Generate and check
 

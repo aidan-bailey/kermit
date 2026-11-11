@@ -34,14 +34,16 @@ Settle these with the person, one question at a time, before any code:
 6. **Costs**: memory, disk, download and time at the sizes worth running.
 
 Copy `design-note.md` to `docs/specs/YYYY-MM-DD-<kind>-benchmark-design.md`,
-fill it, let the person review it, and commit it. Its "Done" cell for step 0
-gets that commit's hash.
+fill it, let the person review it, and commit it. Then write that commit's
+short hash into step 0's "Done" cell and commit the note alone. A commit cannot
+hold its own hash, so every hash is recorded by a small commit right after the
+one it names, and the note is never behind the branch.
 
 ### Phases 1–5
 
-Each phase ends with its checks, a commit by path, the "Done" cells of its
-steps set to the commit's short hash (committed with the note in the next
-phase's first commit, or alone), and a pause for the person to review.
+Each phase ends with its checks, a commit by path, then the "Done" cells of its
+steps set to that commit's short hash in a commit of the note alone, and a
+pause for the person to review.
 
 | Phase | Recipe steps | Checks |
 |---|---|---|
