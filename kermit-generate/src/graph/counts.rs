@@ -30,7 +30,8 @@ use {
 
 /// The exact answer count of each query in `queries` (same order) over
 /// `edges`, a symmetric, self-loop-free, duplicate-free arity-2 batch (what
-/// `parse_edge_list` produces). It shares no code with the joins.
+/// SNAP's `parse_edge_list` and R-MAT's generator produce). It shares no code
+/// with the joins.
 ///
 /// # Errors
 ///
