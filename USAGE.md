@@ -605,7 +605,7 @@ outside the default cache (generated benchmarks placed there are NOT auto-discov
 `meta.json`, so two generations that differ only in skew, seed or order need different tags.
 
 The queries count walks, and `path3` and `cycle4` can have far more answers than
-`triangle` and `clique4` on a skewed graph; generation at scale 24 has an estimated peak near 16 GiB (see
+`triangle` and `clique4` on a skewed graph; generation at scale 24 has an estimated peak near 14–15 GiB (see
 [`docs/benchmarks/RMAT.md`](docs/benchmarks/RMAT.md); the measured peak RSS replaces it after the grid
 measurement). The committed `rmat-example` (scale
 10, Graph500 skew, `triangle` and `clique4`) needs no `bench gen`:

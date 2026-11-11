@@ -119,7 +119,7 @@ R-MAT-specific fields (under `generator:` when `kind: rmat`):
 | `generator.order`           | `shuffled` \| `sorted` | `shuffled`                                       | Row order of the relation: a uniformly random order, or sorted. |
 | `generator.queries`         | non-empty list of `triangle`, `path3`, `cycle4`, `clique4` | all four                     | Subset of queries to emit; no duplicates. |
 
-An omitted field hashes the same as its default written out, so `a: 0.57` and an omitted `a` are one spec. See [`docs/benchmarks/RMAT.md`](../docs/benchmarks/RMAT.md) for the model, the validation messages and the sizes.
+An omitted field other than `queries` hashes the same as its default written out, so `a: 0.57` and an omitted `a` are one spec; an omitted `queries` (all four) and a written-out list of all four are different specs. See [`docs/benchmarks/RMAT.md`](../docs/benchmarks/RMAT.md) for the model, the validation messages and the sizes.
 
 JOB-specific fields (under `generator:` when `kind: job`; there is no `scale`):
 

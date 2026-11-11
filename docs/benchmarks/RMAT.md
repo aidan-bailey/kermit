@@ -15,7 +15,7 @@ Oxford's largest relation has 32,768 rows, so every query's indexes fit the benc
 (`kermit-msc-thesis/artifacts/plan/thesis-points.md` § 4.2.8). Oxford stays, at one
 replicate, until R-MAT's small sizes reproduce its findings. One binary relation means
 two-level tries, so R-MAT says nothing about trie depth; that rests on JOB and LSQB.
-Unlike [SNAP](SNAP.md) it downloads nothing, and unlike [H2O](H2O.md) its queries are cyclic.
+Unlike [SNAP](SNAP.md) it downloads nothing, and unlike [H2O](H2O.md) three of its four queries (`triangle`, `cycle4`, `clique4`) are cyclic.
 For a side-by-side comparison with the other benchmarks in the suite, see
 [`README.md`](README.md#cross-benchmark-comparison).
 
@@ -43,7 +43,7 @@ seed or order need different tags.
 
 | Flag | Default | Notes |
 |------|---------|-------|
-| `--scale` | required | log₂ of the vertex count: n = 2^scale. 1 to 26; a value outside it is a usage error that exits 2 (clap's range check) |
+| `--scale` | required | log₂ of the vertex count: n = 2^scale. 1 to 26 parses, and a value outside it is a usage error that exits 2 (clap's range check); scales 1 and 2 always fail the half-of-the-vertex-pairs check (below), so 3 is the smallest usable scale |
 | `--edge-factor` | 16 | m = edge_factor × n distinct undirected edges, so 2m rows. At least 1 (clap's range check) |
 | `--a` | 0.57 | Top-left quadrant probability. A probability in [0, 1] that is a whole number of millionths: `--a 0.1234567` is a usage error that exits 2 |
 | `--b` | 0.19 | Top-right quadrant probability |
@@ -78,7 +78,7 @@ rows, as many as Oxford's largest relation) at Graph500 skew, rows shuffled. Eve
 ```yaml
 generator:
   kind: rmat
-  scale: 16            # required, 1 to 26
+  scale: 16            # required, 3 to 26 (1 and 2 parse but never validate)
   edge_factor: 16      # default 16, at least 1
   a: 0.57              # default 0.57
   b: 0.19              # default 0.19
@@ -88,7 +88,7 @@ generator:
   queries: [triangle, path3, cycle4, clique4]   # omit for all four; non-empty, no duplicates
 ```
 
-Required: `scale`. All other keys are optional, and an omitted one hashes the same as its
+Required: `scale`. All other keys are optional, and an omitted one other than `queries` hashes the same as its
 default written out (`a: 0.57` stays `0.57` through a YAML round trip, since a probability is
 stored as an integer number of millionths). An omitted `queries` (all four) and a written-out
 list of all four are different specs with different hashes. An unknown `order` or query
@@ -361,7 +361,7 @@ for how the committed grid is chosen.
 | Quantity | Cost | Notes |
 |----------|------|-------|
 | Draw time | m × scale bounded draws | 6.4 billion at scale 24, single-threaded (a parallel generator would have to stay byte-identical, so there is none), plus the redraws |
-| Generation memory | about 16 GiB peak at scale 24 (m = 268M) | The sorted keys 2 GiB, the permutation 128 MiB, the rows 8 GiB, and the oracle's CSR about 6 GiB more. An estimate from the sizes, to be replaced by the measured peak RSS |
+| Generation memory | about 14–15 GiB peak at scale 24 (m = 268M) | The peak is the oracle phase: the rows 8 GiB, the CSR about 6 GiB and the oriented graph; `generate` has dropped the sorted keys (2 GiB) and the permutation (128 MiB) by then, so they are never alive with it. An estimate from the sizes, to be replaced by the measured peak RSS |
 | Row count | at most 4,294,967,295 | A relation's rows are addressed by a 4-byte `RowId`; `validate` refuses a spec above it |
 | Result sizes | grow with skew and scale | The joins stream every answer to a counter, but timing them still enumerates every row; `path3` and `cycle4` can be far larger than `triangle` and `clique4` |
 
