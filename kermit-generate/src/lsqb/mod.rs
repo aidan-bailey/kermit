@@ -13,9 +13,12 @@
 //! - `csv`: the row parser of the pipe-delimited files.
 //! - [`LsqbSource`]: where the archive comes from.
 
+// The row parser and the table mapping are read by the generator's streaming
+// pass (Story 4), which removes these allows; until then only their tests use
+// them.
+#[allow(dead_code)]
+mod csv;
 mod pins;
-// The table mapping is read by the generator's streaming pass (Story 4),
-// which removes this allow; until then only its tests use it.
 #[allow(dead_code)]
 mod schema;
 
