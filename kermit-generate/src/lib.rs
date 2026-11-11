@@ -76,5 +76,5 @@ pub use {
     meta::GeneratedMeta,
     output_dir::{output_dir, OutputDir},
     run::run,
-    sink::{RelationRecord, RelationSink, RelationWriter},
+    sink::{RelationRecord, RelationSink, RelationWriter, RelationWriters},
 };
