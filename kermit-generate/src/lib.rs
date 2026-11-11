@@ -60,12 +60,14 @@
 //!
 //! - [`h2o`]: the join task of H2O.ai's db-benchmark (#95).
 //! - [`job`]: the Join Order Benchmark over IMDb (#97).
+//! - [`lsqb`]: LSQB's subgraph queries over the LDBC SNB social network.
 //! - [`snap`]: SNAP community graphs (#96).
 #![deny(missing_docs)]
 
 mod generator;
 pub mod h2o;
 pub mod job;
+pub mod lsqb;
 mod meta;
 mod output_dir;
 mod run;
