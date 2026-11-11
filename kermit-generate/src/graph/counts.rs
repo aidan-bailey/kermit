@@ -1,9 +1,9 @@
-//! The count oracle: the exact answer count of each SNAP query, computed from
-//! the parsed edge list alone.
+//! The count oracle: the exact answer count of each graph query (SNAP's and
+//! R-MAT's), computed from the edge list alone.
 //!
 //! `--verify` compares a join's count against the `expected` this module
 //! produces, so it must be right in ways the joins cannot be wrong. It reads
-//! only the parser's `Tuples` and shares no code with `kermit-algos` or with
+//! only the edge `Tuples` and shares no code with `kermit-algos` or with
 //! any of `kermit-ds`'s tries: a bug in a seek, an intersection or a descent
 //! cannot also be in the number it is checked against.
 //!

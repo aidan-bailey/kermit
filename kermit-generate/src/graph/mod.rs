@@ -12,7 +12,7 @@ mod counts;
 pub use counts::expected_counts;
 use {kermit_bench::SnapQuery, kermit_ds::RelationHeader};
 
-/// The one relation every SNAP benchmark has.
+/// The one relation every graph benchmark (SNAP, R-MAT) has.
 pub const EDGE: &str = "edge";
 
 /// `edge(src, dst)`.
