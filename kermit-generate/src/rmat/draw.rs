@@ -128,7 +128,10 @@ fn key(u: u64, v: u64) -> u64 { (u.min(v) << 32) | u.max(v) }
 /// the kept set by binary search, never merged. Each round that adds a key
 /// still costs one O(m) merge. Under the spec's validation (m ≤ n(n−1)/4,
 /// every quadrant at least 1 ppm) and the grid's skews the deficit shrinks
-/// geometrically, so the rounds are few and the draw budget bounds the work.
+/// geometrically, so the rounds are few. The draw budget bounds the draws, not
+/// the work: a tail of rounds that each add one key (a deficit of 1 with a
+/// duplicate probability near 1) would cost one O(m) merge per round, up to
+/// O(budget · m) in the worst case, which no validated spec reaches.
 ///
 /// # Errors
 ///
@@ -222,8 +225,8 @@ mod tests {
         let plan = plan_for(4, 1, GRAPH500);
         let mut script = [570_000u64, 760_000, 569_999, 950_000].into_iter();
         let edge = edge_from_levels(&plan, || script.next().expect("one draw per level"));
-        // u: levels 1 and 3 set bits 2 and 0; v: levels 0 and 3 set bits 3 and
-        // 0.
+        // u: levels 1 and 3 set bits 2 and 0.
+        // v: levels 0 and 3 set bits 3 and 0.
         assert_eq!(edge, (0b0101, 0b1001));
         assert!(script.next().is_none(), "one draw per level, no more");
     }
