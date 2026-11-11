@@ -132,7 +132,8 @@ Parameters appear in three places. Never duplicate without a cross-reference.
 
 ### Adding a new benchmark
 
-This is step 9 ("Docs") of "Adding a generated benchmark" in `CLAUDE.md`, whose
+This is step 9 ("Docs") of the generated-benchmark recipe in
+`.claude/skills/add-benchmark/kind.md`, whose
 steps 0-8 build the spec, the generator, the kind and the tests. A new kind
 changes these documents, in the same change as its code:
 

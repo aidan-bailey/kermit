@@ -303,6 +303,6 @@ A static benchmark:
 3. Run `cargo run -- bench fetch <name>` to pre-download the relations.
 4. Run `cargo run -- bench run <name>` to execute the benchmark.
 
-A new generator kind is a different job (a spec struct, a generator, a `BenchmarkKind` impl, tests and docs): follow "Adding a generated benchmark" in `CLAUDE.md`. A YAML file for an existing kind needs only steps 1, 2 and 4: `bench run <name>` materialises its data on first use (`bench fetch` has no relations to download for it).
+A new generator kind is a different job (a spec struct, a generator, a `BenchmarkKind` impl, tests and docs): follow the generated-benchmark recipe in `.claude/skills/add-benchmark/kind.md` (the `/add-benchmark` skill in Claude Code, whose `instance.md` covers a YAML for an existing kind). A YAML file for an existing kind needs only steps 1, 2 and 4: `bench run <name>` materialises its data on first use (`bench fetch` has no relations to download for it).
 
 Because `load_all_benchmarks` sorts entries by filename, benchmarks surface in alphabetical order in CLI listings.

@@ -287,7 +287,8 @@ mod tests {
         assert_eq!(
             yaml_kinds, cli_kinds,
             "the `kind` values of the committed benchmarks/*.yml and the `bench gen` subcommands \
-             differ: a kind needs a subcommand and a committed YAML (recipe steps 5 and 6)"
+             differ: a kind needs a subcommand and a committed YAML (recipe steps 5 and 6, \
+             .claude/skills/add-benchmark/kind.md)"
         );
         assert_eq!(
             marker_kinds, cli_kinds,
