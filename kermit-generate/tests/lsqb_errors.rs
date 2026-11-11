@@ -387,3 +387,167 @@ fn a_wrong_digest_is_refused_and_leaves_no_meta() {
     let left = file_names(&generation.out.join("raw"));
     assert!(left.is_empty(), "raw/ holds {left:?}");
 }
+
+/// Generates `q2` from the archive of `files` and returns the refusal's
+/// message, panicking when the archive generates. A refused archive is not a
+/// cache, so no `meta.json` may exist.
+fn refusal(files: Files) -> String {
+    let generation = generate(
+        LsqbScale::Sf0_1,
+        BENCH,
+        archive(&files),
+        None,
+        Some(&[LsqbQuery::Q2]),
+    );
+    let message = match &generation.result {
+        | Ok(_) => panic!("the archive generated, but its defect should have refused it"),
+        | Err(error) => format!("{error:#}"),
+    };
+    assert!(
+        !generation.out.join("meta.json").exists(),
+        "a refused archive left a meta.json: {message}"
+    );
+    message
+}
+
+/// A header that is not the table's names the entry and shows both lines.
+#[test]
+fn a_wrong_header_is_refused() {
+    let wrong = format!("{COMMENT_HEADER}x");
+    let message = refusal(edit(base_files(), "Comment.csv", COMMENT_HEADER, &wrong));
+    assert!(
+        message.contains(&format!(
+            "{TOP}/Comment.csv: header is {wrong:?}, expected {COMMENT_HEADER:?}"
+        )),
+        "{message}"
+    );
+}
+
+/// A row with more or fewer fields than the header names its line (the header
+/// is line 1) and both counts.
+#[test]
+fn a_wrong_field_count_is_refused() {
+    let cases = [
+        // (file, from, to, line, found, width)
+        ("Post.csv", "\n10|2|1|3\n", "\n10|2|1\n", 2, 3, 4),
+        ("Person_knows_Person.csv", "\n1|2\n", "\n1|2|9\n", 2, 3, 2),
+    ];
+    for (file, from, to, line, found, width) in cases {
+        let message = refusal(edit(base_files(), file, from, to));
+        assert!(
+            message.contains(&format!(
+                "{TOP}/{file}:{line}: {found} fields, expected {width}"
+            )),
+            "{message}"
+        );
+    }
+}
+
+/// An id field that is a word, ends in `\r` (a CRLF file) or is past
+/// `u64::MAX` is not an id.
+#[test]
+fn an_id_that_is_not_a_number_is_refused() {
+    let cases = [
+        // (file, from, to, line, the bad field)
+        ("Comment.csv", "\n1|3|3|10|\n", "\nx1|3|3|10|\n", 2, "x1"),
+        ("Person_knows_Person.csv", "\n1|2\n", "\n1|2\r\n", 2, "2\r"),
+        (
+            "Post.csv",
+            "\n10|2|1|3\n",
+            "\n18446744073709551616|2|1|3\n",
+            2,
+            "18446744073709551616",
+        ),
+    ];
+    for (file, from, to, line, field) in cases {
+        let message = refusal(edit(base_files(), file, from, to));
+        assert!(
+            message.contains(&format!("{TOP}/{file}:{line}: column ")),
+            "{message}"
+        );
+        assert!(
+            message.contains(&format!("is {field:?}, not an id")),
+            "{message}"
+        );
+    }
+}
+
+/// A required id that is empty names its line. (An empty `replyof_post` or
+/// `replyof_comment` is not an error: the baseline holds such rows.)
+#[test]
+fn an_empty_required_field_is_refused() {
+    let cases = [
+        // (file, from, to, line)
+        ("Post.csv", "\n10|2|1|3\n", "\n10||1|3\n", 2),
+        ("Comment.csv", "\n2|1|3|10|\n", "\n2||3|10|\n", 3),
+    ];
+    for (file, from, to, line) in cases {
+        let message = refusal(edit(base_files(), file, from, to));
+        assert!(
+            message.contains(&format!("{TOP}/{file}:{line}: column ")),
+            "{message}"
+        );
+        assert!(message.contains(" is empty"), "{message}");
+    }
+}
+
+/// `knows` stores each unordered pair once with `person1id < person2id`; a
+/// row that is reversed, or has both ids equal, is refused.
+#[test]
+fn knows_out_of_order_is_refused() {
+    let cases = [
+        // (from, to, line, person1id, person2id)
+        ("\n1|3\n", "\n3|2\n", 3, 3, 2),
+        ("\n2|3\n", "\n4|4\n", 5, 4, 4),
+    ];
+    for (from, to, line, a, b) in cases {
+        let message = refusal(edit(base_files(), "Person_knows_Person.csv", from, to));
+        assert!(
+            message.contains(&format!(
+                "{TOP}/Person_knows_Person.csv:{line}: person1id {a} is not below person2id {b}"
+            )),
+            "{message}"
+        );
+    }
+}
+
+/// A comment replies to exactly one message: both parents set, or neither,
+/// is refused with both fields shown.
+#[test]
+fn a_comment_with_two_parents_or_none_is_refused() {
+    let cases = [
+        // (from, to, line, replyof_post, replyof_comment)
+        ("\n1|3|3|10|\n", "\n1|3|3|10|2\n", 2, "10", "2"),
+        ("\n6|1|3|20|\n", "\n6|1|3||\n", 7, "", ""),
+    ];
+    for (from, to, line, post, comment) in cases {
+        let message = refusal(edit(base_files(), "Comment.csv", from, to));
+        assert!(
+            message.contains(&format!(
+                "{TOP}/Comment.csv:{line}: a comment replies to exactly one message, but \
+                 replyof_post is {post:?} and replyof_comment is {comment:?}"
+            )),
+            "{message}"
+        );
+    }
+}
+
+/// A table the selected queries read that never appears is refused.
+#[test]
+fn a_missing_table_is_refused() {
+    let message = refusal(without(base_files(), "Post.csv"));
+    assert!(
+        message.contains(&format!("the archive has no {TOP}/Post.csv")),
+        "{message}"
+    );
+}
+
+/// A table that appears twice is refused, not read twice.
+#[test]
+fn a_table_twice_is_refused() {
+    let message = refusal(twice(base_files(), "Comment.csv"));
+    assert!(
+        message.contains(&format!("the archive holds {TOP}/Comment.csv twice")),
+        "{message}"
+    );
+}
