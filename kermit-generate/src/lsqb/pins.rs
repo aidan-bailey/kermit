@@ -17,8 +17,6 @@ pub const VENDORED_SHA256: &str =
 
 /// The `example` archive, embedded so that `scale: example` reads no file at
 /// run time. LDBC does not host this scale factor.
-// Read by the generator's streaming pass (Story 4), which removes this allow.
-#[allow(dead_code)]
 pub(crate) const VENDORED_EXAMPLE: &[u8] =
     include_bytes!("../../vendor/lsqb/social-network-sfexample-merged-fk.tar.zst");
 
