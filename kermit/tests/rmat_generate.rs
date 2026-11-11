@@ -245,7 +245,9 @@ fn the_edge_relation_is_symmetric_loop_free_and_exactly_2m_rows() {
                 // followed by its mirror (v, u) (spec § Rows), and the ids are
                 // relabelled, so sorting alone cannot tell a missing shuffle.
                 let mirrors_adjacent = rows
-                    .chunks_exact(2)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .all(|pair| pair[1] == (pair[0].1, pair[0].0));
                 assert!(
                     !mirrors_adjacent,
