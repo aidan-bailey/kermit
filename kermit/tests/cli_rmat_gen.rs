@@ -328,7 +328,7 @@ fn flags_default_to_the_yaml_defaults() {
 /// of 0 is below the 0.000001 floor; and an edge factor of 8 at scale 4 wants
 /// 128 of the 120 vertex pairs' half.
 #[test]
-fn a_probability_sum_above_one_exits_1() {
+fn an_invalid_spec_exits_1_before_writing() {
     if skip_unsupported() {
         return;
     }

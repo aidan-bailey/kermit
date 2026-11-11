@@ -415,7 +415,7 @@ the cache directory.
 | `kermit/tests/rmat_generate.rs` (`every_cell_answers_the_generated_counts`) | Scale-8, edge-factor-4 fixtures (the three skews shuffled, and Graph500 sorted) join to their `expected` counts on every cell under every optimiser | always |
 | `kermit/tests/cli_rmat_gen.rs` (`bench_gen_rmat_writes_a_cache`) | `bench gen rmat` writes the cache layout and prints the summary line | always |
 | `kermit/tests/cli_rmat_gen.rs` (`flags_default_to_the_yaml_defaults`) | The flags' defaults equal the YAML defaults, read from `meta.json`'s extras | always |
-| `kermit/tests/cli_rmat_gen.rs` (`a_probability_sum_above_one_exits_1`) | `--a 0.5 --b 0.3 --c 0.3` exits 1 with `validate`'s message | always |
+| `kermit/tests/cli_rmat_gen.rs` (`an_invalid_spec_exits_1_before_writing`) | `--a 0.5 --b 0.3 --c 0.3` exits 1 with `validate`'s message | always |
 | `kermit/tests/cli_rmat_gen.rs` (`a_malformed_probability_is_a_usage_error`) | `--a 0.1234567` exits 2 | always |
 | `kermit/tests/cli_rmat_gen.rs` (`an_out_of_range_scale_or_edge_factor_is_a_usage_error`) | `--scale 27`, `--scale 0`, a missing `--scale` and `--edge-factor 0` exit 2 and write nothing | always |
 | SNAP's tests and H2O's golden digests, unchanged | The move of the oracle and `SplitMix64` into shared modules changed no output | always |
