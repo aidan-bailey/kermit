@@ -67,6 +67,7 @@ pub mod h2o;
 pub mod job;
 mod meta;
 mod output_dir;
+mod rng;
 mod run;
 mod sink;
 pub mod snap;
