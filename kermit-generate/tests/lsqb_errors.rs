@@ -448,25 +448,38 @@ fn a_wrong_field_count_is_refused() {
 #[test]
 fn an_id_that_is_not_a_number_is_refused() {
     let cases = [
-        // (file, from, to, line, the bad field)
-        ("Comment.csv", "\n1|3|3|10|\n", "\nx1|3|3|10|\n", 2, "x1"),
-        ("Person_knows_Person.csv", "\n1|2\n", "\n1|2\r\n", 2, "2\r"),
+        // (file, from, to, line, the bad column, the bad field)
+        (
+            "Comment.csv",
+            "\n1|3|3|10|\n",
+            "\nx1|3|3|10|\n",
+            2,
+            "id",
+            "x1",
+        ),
+        (
+            "Person_knows_Person.csv",
+            "\n1|2\n",
+            "\n1|2\r\n",
+            2,
+            "person2id",
+            "2\r",
+        ),
         (
             "Post.csv",
             "\n10|2|1|3\n",
             "\n18446744073709551616|2|1|3\n",
             2,
+            "id",
             "18446744073709551616",
         ),
     ];
-    for (file, from, to, line, field) in cases {
+    for (file, from, to, line, column, field) in cases {
         let message = refusal(edit(base_files(), file, from, to));
         assert!(
-            message.contains(&format!("{TOP}/{file}:{line}: column ")),
-            "{message}"
-        );
-        assert!(
-            message.contains(&format!("is {field:?}, not an id")),
+            message.contains(&format!(
+                "{TOP}/{file}:{line}: column {column} is {field:?}, not an id"
+            )),
             "{message}"
         );
     }
@@ -477,17 +490,28 @@ fn an_id_that_is_not_a_number_is_refused() {
 #[test]
 fn an_empty_required_field_is_refused() {
     let cases = [
-        // (file, from, to, line)
-        ("Post.csv", "\n10|2|1|3\n", "\n10||1|3\n", 2),
-        ("Comment.csv", "\n2|1|3|10|\n", "\n2||3|10|\n", 3),
+        // (file, from, to, line, the empty column)
+        (
+            "Post.csv",
+            "\n10|2|1|3\n",
+            "\n10||1|3\n",
+            2,
+            "hascreator_person",
+        ),
+        (
+            "Comment.csv",
+            "\n2|1|3|10|\n",
+            "\n2||3|10|\n",
+            3,
+            "hascreator_person",
+        ),
     ];
-    for (file, from, to, line) in cases {
+    for (file, from, to, line, column) in cases {
         let message = refusal(edit(base_files(), file, from, to));
         assert!(
-            message.contains(&format!("{TOP}/{file}:{line}: column ")),
+            message.contains(&format!("{TOP}/{file}:{line}: column {column} is empty")),
             "{message}"
         );
-        assert!(message.contains(" is empty"), "{message}");
     }
 }
 
