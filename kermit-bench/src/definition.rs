@@ -55,8 +55,8 @@ pub struct BenchmarkDefinition {
 
 /// A declarative generator spec. Tagged on the `kind` field
 /// (`kind: watdiv`, `kind: watdiv-basic`, `kind: lubm`, `kind: snap`,
-/// `kind: h2o` or `kind: job`). Each variant wraps its kind's spec struct,
-/// which holds the kind's fields and checks them (`validate`).
+/// `kind: h2o`, `kind: job` or `kind: lsqb`). Each variant wraps its kind's
+/// spec struct, which holds the kind's fields and checks them (`validate`).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum GeneratorSpec {
@@ -74,6 +74,8 @@ pub enum GeneratorSpec {
     /// Drives the Join Order Benchmark generator
     /// (`kermit_generate::job::JobGenerator`).
     Job(JobSpec),
+    /// Drives the LSQB generator (`kermit_generate::lsqb::LsqbGenerator`).
+    Lsqb(LsqbSpec),
 }
 
 /// The fields of `kind: watdiv`: the WatDiv pipeline
@@ -262,6 +264,39 @@ pub struct SnapSpec {
         )
     )]
     pub queries: Option<Vec<SnapQuery>>,
+}
+
+/// The fields of `kind: lsqb`: the LSQB generator
+/// (`kermit_generate::lsqb::LsqbGenerator`), the LDBC SNB social network at one
+/// scale factor as binary and unary relations, and LSQB's queries Q1 to Q4 with
+/// LSQB's published counts.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[cfg_attr(feature = "clap", derive(clap::Args))]
+pub struct LsqbSpec {
+    /// The scale factor; YAML `scale: 0.1` or `scale: "0.1"`.
+    #[cfg_attr(
+        feature = "clap",
+        arg(
+            long,
+            value_enum,
+            value_name = "SF",
+            help = "LSQB scale factor: example, 0.1, 0.3, 1, 3, 10, 30, 100 or 300"
+        )
+    )]
+    pub scale: LsqbScale,
+    /// Optional subset of the four queries, in the order to emit them.
+    /// `None` or omitted = all four, in [`LsqbQuery::ALL`] order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "clap",
+        arg(
+            long,
+            value_enum,
+            value_delimiter = ',',
+            help = "Queries to emit, comma-separated (default: all four)"
+        )
+    )]
+    pub queries: Option<Vec<LsqbQuery>>,
 }
 
 /// The fields of `kind: h2o`: the H2O generator
@@ -467,6 +502,36 @@ impl SnapSpec {
     }
 }
 
+impl LsqbSpec {
+    /// Checks the spec: `queries`, when given, is non-empty and has no
+    /// repeats.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reason the spec is invalid.
+    pub fn validate(&self) -> Result<(), String> {
+        if let Some(queries) = &self.queries {
+            if queries.is_empty() {
+                return Err(
+                    "lsqb generator queries list must be non-empty if provided (omit to run all \
+                     four)"
+                        .to_string(),
+                );
+            }
+            let mut seen = HashSet::new();
+            for query in queries {
+                if !seen.insert(*query) {
+                    return Err(format!(
+                        "lsqb generator query '{}' is listed twice",
+                        query.name()
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 impl H2oSpec {
     /// Checks the spec, naming the first problem: the scale is at least
     /// [`H2O_MIN_SCALE`].
@@ -528,6 +593,10 @@ impl From<H2oSpec> for GeneratorSpec {
 
 impl From<JobSpec> for GeneratorSpec {
     fn from(spec: JobSpec) -> Self { Self::Job(spec) }
+}
+
+impl From<LsqbSpec> for GeneratorSpec {
+    fn from(spec: LsqbSpec) -> Self { Self::Lsqb(spec) }
 }
 
 /// A SNAP community graph with a pinned download (Yang & Leskovec, ICDM 2012).
@@ -1221,6 +1290,7 @@ fn validate_generator(bench_name: &str, spec: &GeneratorSpec) -> Result<(), Benc
         | GeneratorSpec::Snap(spec) => spec.validate(),
         | GeneratorSpec::H2o(spec) => spec.validate(),
         | GeneratorSpec::Job(spec) => spec.validate(),
+        | GeneratorSpec::Lsqb(spec) => spec.validate(),
     };
     verdict.map_err(|reason| BenchError::Invalid {
         name: bench_name.to_string(),
@@ -2227,6 +2297,90 @@ generator:
         assert!(serde_yaml::from_str::<LsqbQuery>("Q1").is_err());
     }
 
+    /// A `GeneratorSpec::Lsqb` with exactly the fields given.
+    fn lsqb(scale: LsqbScale, queries: Option<Vec<LsqbQuery>>) -> GeneratorSpec {
+        GeneratorSpec::Lsqb(LsqbSpec {
+            scale,
+            queries,
+        })
+    }
+
+    /// The definition whose `generator:` block is `kind: lsqb` with this
+    /// `scale:` text, parsed and validated.
+    fn lsqb_definition(scale: &str) -> BenchmarkDefinition {
+        let yaml = format!(
+            "name: lsqb-t\ndescription: \"t\"\ngenerator:\n  kind: lsqb\n  scale: {scale}\n"
+        );
+        let def: BenchmarkDefinition =
+            serde_yaml::from_str(&yaml).unwrap_or_else(|e| panic!("{yaml:?}: {e}"));
+        def.validate().unwrap_or_else(|e| panic!("{yaml:?}: {e}"));
+        def
+    }
+
+    #[test]
+    fn lsqb_numbers_and_strings_give_one_spec_hash() {
+        for (a, b, expected) in [
+            ("0.1", "\"0.1\"", LsqbScale::Sf0_1),
+            ("1", "1.0", LsqbScale::Sf1),
+            ("1", "\"1\"", LsqbScale::Sf1),
+            ("100", "100.0", LsqbScale::Sf100),
+            ("example", "\"example\"", LsqbScale::Example),
+        ] {
+            let (a, b) = (lsqb_definition(a), lsqb_definition(b));
+            assert_eq!(a.generator, Some(lsqb(expected, None)));
+            assert_eq!(a.generator, b.generator);
+            assert_eq!(
+                a.generator.unwrap().spec_hash(),
+                b.generator.unwrap().spec_hash()
+            );
+        }
+        // A scale that is not one of the nine is a parse error naming them.
+        let yaml = "name: lsqb-t\ndescription: \"t\"\ngenerator:\n  kind: lsqb\n  scale: 0.2\n";
+        let err = serde_yaml::from_str::<BenchmarkDefinition>(yaml)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("unknown LSQB scale factor"), "{err}");
+    }
+
+    #[test]
+    fn lsqb_spec_hash_moves_with_the_scale_and_the_queries() {
+        use LsqbQuery::{Q2, Q3};
+
+        let base = lsqb(LsqbScale::Sf1, None).spec_hash();
+        assert_eq!(base, lsqb(LsqbScale::Sf1, None).spec_hash());
+        assert_ne!(base, lsqb(LsqbScale::Sf3, None).spec_hash());
+        assert_ne!(base, lsqb(LsqbScale::Sf1, Some(vec![Q2])).spec_hash());
+        // The order of the queries is the order they are emitted in.
+        assert_ne!(
+            lsqb(LsqbScale::Sf1, Some(vec![Q2, Q3])).spec_hash(),
+            lsqb(LsqbScale::Sf1, Some(vec![Q3, Q2])).spec_hash()
+        );
+        // An absent `queries` stays out of the YAML that `spec_hash` covers.
+        let yaml = serde_yaml::to_string(&lsqb(LsqbScale::Sf1, None)).unwrap();
+        assert!(yaml.starts_with("kind: lsqb\n"), "{yaml}");
+        assert!(!yaml.contains("queries"), "{yaml}");
+    }
+
+    #[test]
+    fn lsqb_spec_rejects_an_empty_or_repeating_query_list() {
+        use LsqbQuery::{Q2, Q3, Q4};
+
+        for accepted in [
+            lsqb(LsqbScale::Sf1, None),
+            lsqb(LsqbScale::Sf100, Some(vec![Q4, Q2, Q3])),
+        ] {
+            validate_generator("s", &accepted).unwrap();
+        }
+        assert_eq!(
+            snap_reason(&lsqb(LsqbScale::Sf1, Some(vec![]))),
+            "lsqb generator queries list must be non-empty if provided (omit to run all four)"
+        );
+        assert_eq!(
+            snap_reason(&lsqb(LsqbScale::Sf1, Some(vec![Q2, Q3, Q2]))),
+            "lsqb generator query 'q2' is listed twice"
+        );
+    }
+
     #[test]
     fn h2o_order_names_match_their_serde_spelling() {
         for order in H2oOrder::ALL {
@@ -2917,6 +3071,35 @@ mod clap_tests {
             parse::<SnapSpec>(&["--graph", "com-dblp"]).unwrap(),
             yaml::<SnapSpec>("graph: com-dblp")
         );
+    }
+
+    #[test]
+    fn lsqb_flags_parse_to_the_spec_its_yaml_gives() {
+        let flags: LsqbSpec = parse(&["--scale", "0.1", "--queries", "q2,q3"]).unwrap();
+        assert_eq!(flags, yaml::<LsqbSpec>("scale: 0.1\nqueries: [q2, q3]"));
+        assert_eq!(flags, LsqbSpec {
+            scale: LsqbScale::Sf0_1,
+            queries: Some(vec![LsqbQuery::Q2, LsqbQuery::Q3]),
+        });
+        // An omitted flag is an omitted key.
+        assert_eq!(
+            parse::<LsqbSpec>(&["--scale", "example"]).unwrap(),
+            yaml::<LsqbSpec>("scale: example")
+        );
+        assert_eq!(
+            parse::<LsqbSpec>(&["--scale", "300"]).unwrap().scale,
+            LsqbScale::Sf300
+        );
+        // `--scale` is required and takes only the nine scale factors; a query
+        // outside q1 to q4 is refused.
+        assert!(parse::<LsqbSpec>(&[]).is_err(), "--scale has no default");
+        for bad in ["0.2", "1000", "sf1", ""] {
+            assert!(
+                parse::<LsqbSpec>(&["--scale", bad]).is_err(),
+                "--scale {bad:?} should be refused"
+            );
+        }
+        assert!(parse::<LsqbSpec>(&["--scale", "1", "--queries", "q1,q5"]).is_err());
     }
 
     #[test]
