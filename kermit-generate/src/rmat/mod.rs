@@ -11,6 +11,10 @@
 //! - `draw`: the streams, the one-edge draw, the redraw rounds and the
 //!   permutation.
 
+// Story 4's `RmatGenerator` is the first caller of everything in `draw`; it
+// removes this allow.
+#[allow(dead_code)]
+mod draw;
 mod plan;
 
 pub use plan::RmatPlan;
