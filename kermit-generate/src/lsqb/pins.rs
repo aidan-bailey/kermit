@@ -119,7 +119,24 @@ mod tests {
         let row = |scale| LsqbQuery::ALL.map(|query| published_count(scale, query));
         assert_eq!(row(LsqbScale::Example), [8, 3, 6, 8]);
         assert_eq!(row(LsqbScale::Sf0_1), [8773828, 82990, 30456, 784511]);
+        assert_eq!(row(LsqbScale::Sf0_3), [45515831, 277454, 140736, 3461431]);
         assert_eq!(row(LsqbScale::Sf1), [221636419, 1085627, 753570, 14836038]);
+        assert_eq!(row(LsqbScale::Sf3), [817102702, 3340333, 3186204, 50077955]);
+        assert_eq!(row(LsqbScale::Sf10), [
+            3113376721, 11407928, 15028644, 191214151
+        ]);
+        assert_eq!(row(LsqbScale::Sf30), [
+            10492206756,
+            34873120,
+            60722082,
+            654535635
+        ]);
+        assert_eq!(row(LsqbScale::Sf100), [
+            38292918372,
+            115430115,
+            255675126,
+            2428631485
+        ]);
         assert_eq!(row(LsqbScale::Sf300), [
             125171172305,
             339888678,
