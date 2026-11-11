@@ -10,6 +10,7 @@ This directory holds YAML benchmark definitions consumed by the `kermit bench` C
 - `watdiv-example.yml`, `watdiv-basic.yml`, `lubm-example.yml`, and `lubm-reference.yml` are generator-driven examples illustrating the generator schema below; `watdiv-stress-default.yml` is a declarative generator spec (distinct from the frozen `watdiv-stress-*` snapshots covered later).
 - `snap-amazon.yml` and `snap-dblp.yml` are generator-driven SNAP community graphs (`kind: snap`: one symmetric `edge` relation, four graph-pattern queries with exact `expected` counts); see [`docs/benchmarks/SNAP.md`](../docs/benchmarks/SNAP.md).
 - `h2o.yml` and `h2o-sorted.yml` are generator-driven H2O db-benchmark joins at N = 1e7 (`kind: h2o`: six relations, three queries with exact `expected` counts; the second writes every relation sorted); see [`docs/benchmarks/H2O.md`](../docs/benchmarks/H2O.md).
+- `rmat-example.yml` is a generator-driven R-MAT synthetic graph (`kind: rmat`: one symmetric `edge` relation at scale 10, SNAP's `triangle` and `clique4` queries with exact `expected` counts); see [`docs/benchmarks/RMAT.md`](../docs/benchmarks/RMAT.md).
 - `job-1.yml` … `job-33.yml` are generator-driven specs for the Join Order Benchmark, one per template (`kind: job`: `job-6` holds queries 6a–6f, each with DuckDB's `COUNT(*)` as its `expected`); see [`docs/benchmarks/JOB.md`](../docs/benchmarks/JOB.md).
 
 ## Schema
@@ -58,8 +59,8 @@ A `generator:` block replaces `relations` and `queries`. On `bench run <name>`, 
 
 | Field                       | Type               | Required | Description |
 |-----------------------------|--------------------|----------|-------------|
-| `generator.kind`            | `watdiv` \| `watdiv-basic` \| `lubm` \| `snap` \| `h2o` \| `job` | yes      | Selects the generator: a `kermit-rdf` pipeline, or for `snap`, `h2o` and `job` a `kermit-generate` module. |
-| `generator.scale`           | u32 (≥ 1)          | for `watdiv`, `watdiv-basic`, `lubm` and `h2o` | Scale factor (`watdiv -d <N>` or `lubm-uba -u <N>`); for `h2o`, N, the rows of the fact table, at least 10000000. `snap` and `job` have no scale: `job`'s data is a fixed IMDb dump and `template` picks the queries. |
+| `generator.kind`            | `watdiv` \| `watdiv-basic` \| `lubm` \| `snap` \| `h2o` \| `job` \| `rmat` | yes      | Selects the generator: a `kermit-rdf` pipeline, or for `snap`, `h2o`, `job` and `rmat` a `kermit-generate` module. |
+| `generator.scale`           | u32 (≥ 1)          | for `watdiv`, `watdiv-basic`, `lubm`, `h2o` and `rmat` | Scale factor (`watdiv -d <N>` or `lubm-uba -u <N>`); for `h2o`, N, the rows of the fact table, at least 10000000; for `rmat`, log₂ of the vertex count, 1 to 26. `snap` and `job` have no scale: `job`'s data is a fixed IMDb dump and `template` picks the queries. |
 
 WatDiv-specific fields (under `generator:` when `kind: watdiv`):
 
@@ -104,6 +105,21 @@ H2O-specific fields (under `generator:` when `kind: h2o`):
 | `generator.order`           | `shuffled` \| `sorted` | `shuffled`                                       | Row order of every relation: as drawn, or sorted. |
 
 All three feed the spec hash, and an omitted `seed` hashes the same as `seed: 108`. See [`docs/benchmarks/H2O.md`](../docs/benchmarks/H2O.md) for the relations, the queries and the floor.
+
+R-MAT-specific fields (under `generator:` when `kind: rmat`):
+
+| Field                       | Type        | Default                                                     | Description |
+|-----------------------------|-------------|-------------------------------------------------------------|-------------|
+| `generator.scale`           | u32 (1 to 26) | required                                                  | log₂ of the vertex count: n = 2^scale. |
+| `generator.edge_factor`     | u32 (≥ 1)   | 16                                                          | m = edge_factor × n distinct undirected edges, so 2m rows. |
+| `generator.a`               | probability | 0.57                                                        | Top-left quadrant probability: a number in [0, 1] that is a whole number of millionths. |
+| `generator.b`               | probability | 0.19                                                        | Top-right quadrant probability. |
+| `generator.c`               | probability | 0.19                                                        | Bottom-left quadrant probability. d = 1 − a − b − c is derived; each of a, b, c and d must be at least 0.000001. |
+| `generator.seed`            | u32         | 1                                                           | Random seed. |
+| `generator.order`           | `shuffled` \| `sorted` | `shuffled`                                       | Row order of the relation: a uniformly random order, or sorted. |
+| `generator.queries`         | non-empty list of `triangle`, `path3`, `cycle4`, `clique4` | all four                     | Subset of queries to emit; no duplicates. |
+
+An omitted field hashes the same as its default written out, so `a: 0.57` and an omitted `a` are one spec. See [`docs/benchmarks/RMAT.md`](../docs/benchmarks/RMAT.md) for the model, the validation messages and the sizes.
 
 JOB-specific fields (under `generator:` when `kind: job`; there is no `scale`):
 
@@ -216,6 +232,20 @@ generator:
 ```
 
 `h2o-sorted` generates the six H2O relations at N = 1e7 with every relation's rows sorted on first use; `h2o` is the same with `order` omitted (shuffled). `seed` defaults to 108. See `docs/benchmarks/H2O.md`.
+
+```yaml
+name: rmat-uniform-s12
+description: "R-MAT scale 12, uniform skew, rows sorted: SNAP's four graph queries over a synthetic graph."
+generator:
+  kind: rmat
+  scale: 12
+  a: 0.25
+  b: 0.25
+  c: 0.25
+  order: sorted
+```
+
+This is an illustration, not a committed file; the committed example is `rmat-example.yml` (scale 10, Graph500 skew, `queries: [triangle, clique4]`). `rmat-uniform-s12` would generate 4,096 vertices and 65,536 edges (131,072 rows) at uniform skew with the rows sorted on first use. `edge_factor` defaults to 16 and `seed` to 1. See `docs/benchmarks/RMAT.md`.
 
 ```yaml
 name: job-6
