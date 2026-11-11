@@ -16,7 +16,7 @@ use {
 /// an external RDF tool, this trait has no tool and no triples: the
 /// generator produces tuples and the sink stores them.
 pub trait Generator {
-    /// `meta.json`'s `kind` (`"h2o"`, `"snap"`, `"job"`).
+    /// `meta.json`'s `kind` (`"h2o"`, `"snap"`, `"job"`, `"rmat"`).
     const KIND: &'static str;
 
     /// This generator's own `meta.json` fields, flattened beside the common
