@@ -55,8 +55,8 @@ pub struct BenchmarkDefinition {
 
 /// A declarative generator spec. Tagged on the `kind` field
 /// (`kind: watdiv`, `kind: watdiv-basic`, `kind: lubm`, `kind: snap`,
-/// `kind: h2o` or `kind: job`). Each variant wraps its kind's spec struct,
-/// which holds the kind's fields and checks them (`validate`).
+/// `kind: h2o`, `kind: job` or `kind: rmat`). Each variant wraps its kind's
+/// spec struct, which holds the kind's fields and checks them (`validate`).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum GeneratorSpec {
@@ -74,6 +74,8 @@ pub enum GeneratorSpec {
     /// Drives the Join Order Benchmark generator
     /// (`kermit_generate::job::JobGenerator`).
     Job(JobSpec),
+    /// Drives the R-MAT generator (`kermit_generate::rmat::RmatGenerator`).
+    Rmat(RmatSpec),
 }
 
 /// The fields of `kind: watdiv`: the WatDiv pipeline
@@ -331,6 +333,45 @@ pub struct JobSpec {
     pub template: u8,
 }
 
+/// The fields of `kind: rmat`: the R-MAT generator
+/// (`kermit_generate::rmat::RmatGenerator`), one symmetric `edge` relation of
+/// exactly `edge_factor` x 2^`scale` distinct undirected edges drawn by
+/// classic R-MAT (Chakrabarti, Zhan and Faloutsos, SDM 2004), and the four
+/// SNAP queries with their exact counts. `a`, `b` and `c` are the
+/// probabilities of the top-left, top-right and bottom-left quadrants and
+/// `d = 1 - a - b - c` the bottom-right's, so they set the skew. Every field
+/// but `queries` is always serialized, so all of them feed `spec_hash`;
+/// [`RmatSpec::validate`] checks them.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub struct RmatSpec {
+    /// `log2` of the vertex count: the graph has 2^`scale` vertices. `1` to
+    /// [`RMAT_MAX_SCALE`].
+    pub scale: u32,
+    /// Edges per vertex: m = `edge_factor` x 2^`scale` distinct undirected
+    /// edges. Default [`DEFAULT_RMAT_EDGE_FACTOR`].
+    #[serde(default = "default_rmat_edge_factor")]
+    pub edge_factor: u32,
+    /// The top-left quadrant's probability. Default [`DEFAULT_RMAT_A`].
+    #[serde(default = "default_rmat_a")]
+    pub a: Probability,
+    /// The top-right quadrant's probability. Default [`DEFAULT_RMAT_B`].
+    #[serde(default = "default_rmat_b")]
+    pub b: Probability,
+    /// The bottom-left quadrant's probability. Default [`DEFAULT_RMAT_C`].
+    #[serde(default = "default_rmat_c")]
+    pub c: Probability,
+    /// Default [`DEFAULT_RMAT_SEED`].
+    #[serde(default = "default_rmat_seed")]
+    pub seed: u32,
+    /// Default [`RmatOrder::Shuffled`].
+    #[serde(default)]
+    pub order: RmatOrder,
+    /// Optional subset of the four queries, in the order to emit them.
+    /// `None` or omitted = all four, in [`SnapQuery::ALL`] order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queries: Option<Vec<SnapQuery>>,
+}
+
 impl WatdivSpec {
     /// Checks the spec, naming the first problem: the scale must be >= 1.
     ///
@@ -506,6 +547,85 @@ impl JobSpec {
     }
 }
 
+impl RmatSpec {
+    /// Checks the spec, naming the first problem, in this order: the scale is
+    /// `1..=`[`RMAT_MAX_SCALE`]; the edge factor is at least 1; `a`, `b`, `c`
+    /// and `d = 1 - a - b - c` are each at least one millionth (all four
+    /// quadrants reachable, so every vertex pair can be drawn); the `2m` rows
+    /// fit one `Tuples` batch (at most `u32::MAX`, the largest `RowId`); `m`
+    /// is at most half the `n(n - 1) / 2` possible undirected pairs, so the
+    /// redraw loop stays far from saturation; and `queries`, when given, is
+    /// non-empty and without repeats. Here n = 2^`scale` and
+    /// m = `edge_factor` x n.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reason the spec is invalid.
+    pub fn validate(&self) -> Result<(), String> {
+        let scale = self.scale;
+        if !(1..=RMAT_MAX_SCALE).contains(&scale) {
+            return Err(format!(
+                "rmat generator scale {scale} is outside 1..={RMAT_MAX_SCALE}"
+            ));
+        }
+        let edge_factor = self.edge_factor;
+        if edge_factor == 0 {
+            return Err("rmat generator edge_factor must be at least 1".to_string());
+        }
+        let (a, b, c) = (
+            i64::from(self.a.ppm()),
+            i64::from(self.b.ppm()),
+            i64::from(self.c.ppm()),
+        );
+        let d = i64::from(Probability::PPM_PER_ONE) - a - b - c;
+        for (name, ppm) in [("a", a), ("b", b), ("c", c), ("d", d)] {
+            if ppm < 1 {
+                return Err(format!(
+                    "rmat generator {name} = {}; a, b, c and d must each be at least 0.000001",
+                    ppm as f64 / f64::from(Probability::PPM_PER_ONE)
+                ));
+            }
+        }
+        // `scale` is at most 26 here, so every product below fits `u64`.
+        let n = 1_u64 << scale;
+        let m = u64::from(edge_factor) * n;
+        let rows = 2 * m;
+        if rows > u64::from(u32::MAX) {
+            return Err(format!(
+                "rmat generator has {rows} rows at scale {scale} and edge_factor {edge_factor}, \
+                 more than one batch holds ({})",
+                u32::MAX
+            ));
+        }
+        let pairs = n * (n - 1) / 2;
+        if rows > pairs {
+            return Err(format!(
+                "rmat generator wants {m} edges, more than half of the {pairs} vertex pairs at \
+                 scale {scale}"
+            ));
+        }
+        if let Some(qs) = &self.queries {
+            if qs.is_empty() {
+                return Err(
+                    "rmat generator queries list must be non-empty if provided (omit to run all \
+                     four)"
+                        .to_string(),
+                );
+            }
+            let mut seen = HashSet::new();
+            for q in qs {
+                if !seen.insert(*q) {
+                    return Err(format!(
+                        "rmat generator query '{}' is listed twice",
+                        q.name()
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 impl From<WatdivSpec> for GeneratorSpec {
     fn from(spec: WatdivSpec) -> Self { Self::Watdiv(spec) }
 }
@@ -528,6 +648,10 @@ impl From<H2oSpec> for GeneratorSpec {
 
 impl From<JobSpec> for GeneratorSpec {
     fn from(spec: JobSpec) -> Self { Self::Job(spec) }
+}
+
+impl From<RmatSpec> for GeneratorSpec {
+    fn from(spec: RmatSpec) -> Self { Self::Rmat(spec) }
 }
 
 /// A SNAP community graph with a pinned download (Yang & Leskovec, ICDM 2012).
@@ -768,6 +892,66 @@ impl<'de> serde::Deserialize<'de> for Probability {
     }
 }
 
+/// `GeneratorSpec::Rmat`'s default `a`: Graph500's 0.57, the probability of
+/// the top-left quadrant.
+pub const DEFAULT_RMAT_A: Probability = Probability(570_000);
+
+/// `GeneratorSpec::Rmat`'s default `b`: Graph500's 0.19, the probability of
+/// the top-right quadrant.
+pub const DEFAULT_RMAT_B: Probability = Probability(190_000);
+
+/// `GeneratorSpec::Rmat`'s default `c`: Graph500's 0.19, the probability of
+/// the bottom-left quadrant. The bottom-right's `d` is the remaining 0.05.
+pub const DEFAULT_RMAT_C: Probability = Probability(190_000);
+
+/// `GeneratorSpec::Rmat`'s default `edge_factor`: Graph500's 16.
+pub const DEFAULT_RMAT_EDGE_FACTOR: u32 = 16;
+
+/// `GeneratorSpec::Rmat`'s default `seed`.
+pub const DEFAULT_RMAT_SEED: u32 = 1;
+
+/// The largest R-MAT scale: 2^26 vertices, so that every vertex id fits the
+/// 32 bits an edge key packs it into.
+pub const RMAT_MAX_SCALE: u32 = 26;
+
+/// The row order of the `edge` relation an R-MAT generator writes.
+///
+/// The YAML and command-line spelling is kebab case (`order: sorted`);
+/// [`RmatOrder::name`] returns it. Unlike [`H2oOrder::Shuffled`], which keeps
+/// the order rows were drawn in, `Shuffled` here is a uniformly random order
+/// of all the rows, and the two orders hold the same rows.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize,
+)]
+#[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
+#[serde(rename_all = "kebab-case")]
+pub enum RmatOrder {
+    /// A uniformly random order of all the rows.
+    #[cfg_attr(feature = "clap", value(help = "The rows in a uniformly random order"))]
+    #[default]
+    Shuffled,
+    /// The rows sorted lexicographically (`Tuples::sort`), the order the
+    /// sorted tries build in.
+    #[cfg_attr(
+        feature = "clap",
+        value(help = "The rows sorted, the order the sorted tries build in")
+    )]
+    Sorted,
+}
+
+impl RmatOrder {
+    /// Every order, in this order.
+    pub const ALL: [RmatOrder; 2] = [Self::Shuffled, Self::Sorted];
+
+    /// The YAML and CLI spelling: `shuffled`, `sorted`.
+    pub fn name(self) -> &'static str {
+        match self {
+            | Self::Shuffled => "shuffled",
+            | Self::Sorted => "sorted",
+        }
+    }
+}
+
 /// WatDiv stress-template parameters. Field defaults match the `bench gen
 /// watdiv` CLI defaults.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -841,6 +1025,16 @@ fn default_lubm_threads() -> u32 { 1 }
 fn default_lubm_ontology() -> String { DEFAULT_LUBM_ONTOLOGY.to_string() }
 /// `GeneratorSpec::H2o`'s default `seed`.
 fn default_h2o_seed() -> u32 { DEFAULT_H2O_SEED }
+/// `GeneratorSpec::Rmat`'s default `edge_factor`.
+fn default_rmat_edge_factor() -> u32 { DEFAULT_RMAT_EDGE_FACTOR }
+/// `GeneratorSpec::Rmat`'s default `a`.
+fn default_rmat_a() -> Probability { DEFAULT_RMAT_A }
+/// `GeneratorSpec::Rmat`'s default `b`.
+fn default_rmat_b() -> Probability { DEFAULT_RMAT_B }
+/// `GeneratorSpec::Rmat`'s default `c`.
+fn default_rmat_c() -> Probability { DEFAULT_RMAT_C }
+/// `GeneratorSpec::Rmat`'s default `seed`.
+fn default_rmat_seed() -> u32 { DEFAULT_RMAT_SEED }
 
 impl GeneratorSpec {
     /// Computes the canonical SHA-256 hash of this spec, used by the
@@ -1135,6 +1329,7 @@ fn validate_generator(bench_name: &str, spec: &GeneratorSpec) -> Result<(), Benc
         | GeneratorSpec::Snap(spec) => spec.validate(),
         | GeneratorSpec::H2o(spec) => spec.validate(),
         | GeneratorSpec::Job(spec) => spec.validate(),
+        | GeneratorSpec::Rmat(spec) => spec.validate(),
     };
     verdict.map_err(|reason| BenchError::Invalid {
         name: bench_name.to_string(),
@@ -2599,7 +2794,8 @@ generator:
             sha256: None,
             queries: Some(vec![SnapQuery::Path3]),
         });
-        for spec in [job, basic, h2o, lubm, watdiv, snap] {
+        let rmat = GeneratorSpec::from(rmat_with(|s| s.order = RmatOrder::Sorted));
+        for spec in [job, basic, h2o, lubm, watdiv, snap, rmat] {
             let yaml = serde_yaml::to_string(&spec).unwrap();
             assert_eq!(serde_yaml::from_str::<GeneratorSpec>(&yaml).unwrap(), spec);
         }
@@ -2718,6 +2914,350 @@ generator:
                 error.to_string().contains("is not a number"),
                 "{bad}: {error}"
             );
+        }
+    }
+
+    /// The default R-MAT spec at scale 10, with `change` applied.
+    fn rmat_with(change: impl FnOnce(&mut RmatSpec)) -> RmatSpec {
+        let mut spec = RmatSpec {
+            scale: 10,
+            edge_factor: 16,
+            a: DEFAULT_RMAT_A,
+            b: DEFAULT_RMAT_B,
+            c: DEFAULT_RMAT_C,
+            seed: 1,
+            order: RmatOrder::Shuffled,
+            queries: None,
+        };
+        change(&mut spec);
+        spec
+    }
+
+    /// The `generator:` block of a definition whose only other fields are a
+    /// name and a description, parsed.
+    fn rmat_generator(block: &str) -> Result<GeneratorSpec, serde_yaml::Error> {
+        let yaml = format!("name: rmat-x\ndescription: \"rmat\"\ngenerator:\n{block}");
+        let def: BenchmarkDefinition = serde_yaml::from_str(&yaml)?;
+        def.validate().expect("the definition is valid");
+        Ok(def.generator.expect("the block was parsed"))
+    }
+
+    #[test]
+    fn rmat_constants_are_the_documented_defaults() {
+        assert_eq!(DEFAULT_RMAT_A.ppm(), 570_000);
+        assert_eq!(DEFAULT_RMAT_B.ppm(), 190_000);
+        assert_eq!(DEFAULT_RMAT_C.ppm(), 190_000);
+        assert_eq!(DEFAULT_RMAT_EDGE_FACTOR, 16);
+        assert_eq!(DEFAULT_RMAT_SEED, 1);
+        assert_eq!(RMAT_MAX_SCALE, 26);
+        // Graph500's d is the remainder.
+        assert_eq!(
+            Probability::PPM_PER_ONE
+                - DEFAULT_RMAT_A.ppm()
+                - DEFAULT_RMAT_B.ppm()
+                - DEFAULT_RMAT_C.ppm(),
+            50_000
+        );
+    }
+
+    #[test]
+    fn rmat_order_names_match_their_serde_spelling() {
+        for order in RmatOrder::ALL {
+            assert_eq!(
+                serde_yaml::to_string(&order).unwrap().trim_end(),
+                order.name()
+            );
+            let parsed: RmatOrder = serde_yaml::from_str(order.name()).unwrap();
+            assert_eq!(parsed, order);
+        }
+        assert_eq!(RmatOrder::ALL.map(RmatOrder::name), ["shuffled", "sorted"]);
+        assert_eq!(RmatOrder::default(), RmatOrder::Shuffled);
+        assert_eq!(RmatOrder::ALL[0], RmatOrder::default());
+        assert!(serde_yaml::from_str::<RmatOrder>("random").is_err());
+    }
+
+    #[test]
+    fn rmat_spec_parses_with_its_defaults() {
+        let spec = rmat_generator("  kind: rmat\n  scale: 10\n").unwrap();
+        assert_eq!(spec, GeneratorSpec::Rmat(rmat_with(|_| {})));
+        // Every field but `queries` is written, so all of them feed
+        // `spec_hash`; the probabilities print as decimals.
+        assert_eq!(
+            serde_yaml::to_string(&spec).unwrap(),
+            "kind: rmat\nscale: 10\nedge_factor: 16\na: 0.57\nb: 0.19\nc: 0.19\nseed: 1\norder: \
+             shuffled\n"
+        );
+        // The bare struct has the same defaults.
+        assert_eq!(
+            serde_yaml::from_str::<RmatSpec>("scale: 10\n").unwrap(),
+            rmat_with(|_| {})
+        );
+    }
+
+    #[test]
+    fn rmat_spec_parses_every_field() {
+        let spec = rmat_generator(
+            "  kind: rmat\n  scale: 12\n  edge_factor: 8\n  a: 0.45\n  b: 0.22\n  c: 0.22\n  \
+             seed: 7\n  order: sorted\n  queries: [triangle, clique4]\n",
+        )
+        .unwrap();
+        let expected = GeneratorSpec::Rmat(rmat_with(|s| {
+            s.scale = 12;
+            s.edge_factor = 8;
+            s.a = ppm(450_000);
+            s.b = ppm(220_000);
+            s.c = ppm(220_000);
+            s.seed = 7;
+            s.order = RmatOrder::Sorted;
+            s.queries = Some(vec![SnapQuery::Triangle, SnapQuery::Clique4]);
+        }));
+        assert_eq!(spec, expected);
+        // It survives a round trip through its own YAML.
+        let yaml = serde_yaml::to_string(&spec).unwrap();
+        assert_eq!(serde_yaml::from_str::<GeneratorSpec>(&yaml).unwrap(), spec);
+        // A YAML integer is a probability: `a: 1` is one, here with the bare
+        // struct, which does not validate.
+        let bare = serde_yaml::from_str::<RmatSpec>("scale: 10\na: 1\n").unwrap();
+        assert_eq!(bare.a.ppm(), Probability::PPM_PER_ONE);
+
+        // A missing scale has no default; an order or probability outside
+        // its type is a parse error, not a silent default.
+        assert!(rmat_generator("  kind: rmat\n  seed: 7\n").is_err());
+        assert!(rmat_generator("  kind: rmat\n  scale: 10\n  order: random\n").is_err());
+        assert!(rmat_generator("  kind: rmat\n  scale: 10\n  a: 1.5\n").is_err());
+        assert!(rmat_generator("  kind: rmat\n  scale: 10\n  a: 0.1234567\n").is_err());
+        assert!(rmat_generator("  kind: rmat\n  scale: 10\n  queries: [path4]\n").is_err());
+    }
+
+    #[test]
+    fn rmat_spec_hash_covers_every_field() {
+        let base = GeneratorSpec::Rmat(rmat_with(|_| {}));
+        let specs = [
+            base.clone(),
+            GeneratorSpec::Rmat(rmat_with(|s| s.scale = 11)),
+            GeneratorSpec::Rmat(rmat_with(|s| s.edge_factor = 17)),
+            GeneratorSpec::Rmat(rmat_with(|s| s.a = ppm(570_001))),
+            GeneratorSpec::Rmat(rmat_with(|s| s.b = ppm(190_001))),
+            GeneratorSpec::Rmat(rmat_with(|s| s.c = ppm(190_001))),
+            GeneratorSpec::Rmat(rmat_with(|s| s.seed = 2)),
+            GeneratorSpec::Rmat(rmat_with(|s| s.order = RmatOrder::Sorted)),
+            GeneratorSpec::Rmat(rmat_with(|s| s.queries = Some(vec![SnapQuery::Triangle]))),
+        ];
+        let hashes: HashSet<String> = specs.iter().map(GeneratorSpec::spec_hash).collect();
+        assert_eq!(hashes.len(), specs.len(), "two specs share a spec_hash");
+        assert_eq!(base.spec_hash(), base.clone().spec_hash());
+
+        // Omitted fields hash as their defaults, and a decimal hashes as the
+        // millionths it names: the cache of a YAML that spells the defaults
+        // out is a hit for one that leaves them off.
+        let omitted = rmat_generator("  kind: rmat\n  scale: 10\n").unwrap();
+        let spelled = rmat_generator(
+            "  kind: rmat\n  scale: 10\n  edge_factor: 16\n  a: 0.570\n  b: 0.19\n  c: 0.19\n  \
+             seed: 1\n  order: shuffled\n",
+        )
+        .unwrap();
+        assert_eq!(omitted.spec_hash(), spelled.spec_hash());
+        assert_eq!(omitted.spec_hash(), base.spec_hash());
+    }
+
+    #[test]
+    fn rmat_validate_accepts_the_edges_of_its_ranges() {
+        for spec in [
+            rmat_with(|_| {}),
+            rmat_with(|s| s.scale = 26),
+            // 2 x 31 x 2^26 rows is the most 2^26 vertices allow.
+            rmat_with(|s| {
+                s.scale = 26;
+                s.edge_factor = 31;
+            }),
+            rmat_with(|s| {
+                s.scale = 3;
+                s.edge_factor = 1;
+            }),
+            // 96 rows of the 120 vertex pairs.
+            rmat_with(|s| {
+                s.scale = 4;
+                s.edge_factor = 3;
+            }),
+            // d is one millionth.
+            rmat_with(|s| {
+                s.a = ppm(999_997);
+                s.b = ppm(1);
+                s.c = ppm(1);
+            }),
+            rmat_with(|s| s.queries = Some(vec![SnapQuery::Clique4, SnapQuery::Triangle])),
+        ] {
+            spec.validate().unwrap();
+        }
+    }
+
+    #[test]
+    fn rmat_validate_names_the_first_problem() {
+        let cases = [
+            // Each check, alone.
+            (
+                rmat_with(|s| s.scale = 0),
+                "rmat generator scale 0 is outside 1..=26",
+            ),
+            (
+                rmat_with(|s| s.scale = 27),
+                "rmat generator scale 27 is outside 1..=26",
+            ),
+            (
+                rmat_with(|s| s.edge_factor = 0),
+                "rmat generator edge_factor must be at least 1",
+            ),
+            (
+                rmat_with(|s| s.a = ppm(0)),
+                "rmat generator a = 0; a, b, c and d must each be at least 0.000001",
+            ),
+            (
+                rmat_with(|s| s.b = ppm(0)),
+                "rmat generator b = 0; a, b, c and d must each be at least 0.000001",
+            ),
+            (
+                rmat_with(|s| s.c = ppm(0)),
+                "rmat generator c = 0; a, b, c and d must each be at least 0.000001",
+            ),
+            // d is what is left: zero, and below zero.
+            (
+                rmat_with(|s| {
+                    s.a = ppm(400_000);
+                    s.b = ppm(300_000);
+                    s.c = ppm(300_000);
+                }),
+                "rmat generator d = 0; a, b, c and d must each be at least 0.000001",
+            ),
+            (
+                rmat_with(|s| {
+                    s.a = ppm(500_000);
+                    s.b = ppm(300_000);
+                    s.c = ppm(300_000);
+                }),
+                "rmat generator d = -0.1; a, b, c and d must each be at least 0.000001",
+            ),
+            (
+                rmat_with(|s| {
+                    s.scale = 26;
+                    s.edge_factor = 32;
+                }),
+                "rmat generator has 4294967296 rows at scale 26 and edge_factor 32, more than one \
+                 batch holds (4294967295)",
+            ),
+            (
+                rmat_with(|s| {
+                    s.scale = 4;
+                    s.edge_factor = 4;
+                }),
+                "rmat generator wants 64 edges, more than half of the 120 vertex pairs at scale 4",
+            ),
+            (
+                rmat_with(|s| {
+                    s.scale = 1;
+                    s.edge_factor = 1;
+                }),
+                "rmat generator wants 2 edges, more than half of the 1 vertex pairs at scale 1",
+            ),
+            (
+                rmat_with(|s| s.queries = Some(vec![])),
+                "rmat generator queries list must be non-empty if provided (omit to run all four)",
+            ),
+            (
+                rmat_with(|s| {
+                    s.queries = Some(vec![
+                        SnapQuery::Triangle,
+                        SnapQuery::Path3,
+                        SnapQuery::Triangle,
+                    ]);
+                }),
+                "rmat generator query 'triangle' is listed twice",
+            ),
+            // The checks run in order: with two problems, the earlier one is
+            // reported.
+            (
+                rmat_with(|s| {
+                    s.scale = 0;
+                    s.edge_factor = 0;
+                    s.a = ppm(0);
+                }),
+                "rmat generator scale 0 is outside 1..=26",
+            ),
+            (
+                rmat_with(|s| {
+                    s.edge_factor = 0;
+                    s.a = ppm(0);
+                }),
+                "rmat generator edge_factor must be at least 1",
+            ),
+            (
+                rmat_with(|s| {
+                    s.b = ppm(0);
+                    s.c = ppm(0);
+                }),
+                "rmat generator b = 0; a, b, c and d must each be at least 0.000001",
+            ),
+            (
+                rmat_with(|s| {
+                    s.scale = 26;
+                    s.edge_factor = 40;
+                    s.a = ppm(0);
+                }),
+                "rmat generator a = 0; a, b, c and d must each be at least 0.000001",
+            ),
+            (
+                rmat_with(|s| {
+                    s.scale = 3;
+                    s.edge_factor = 1_000_000_000;
+                }),
+                "rmat generator has 16000000000 rows at scale 3 and edge_factor 1000000000, more \
+                 than one batch holds (4294967295)",
+            ),
+            (
+                rmat_with(|s| {
+                    s.scale = 3;
+                    s.edge_factor = 2;
+                    s.queries = Some(vec![]);
+                }),
+                "rmat generator wants 16 edges, more than half of the 28 vertex pairs at scale 3",
+            ),
+        ];
+        for (spec, message) in cases {
+            assert_eq!(spec.validate().unwrap_err(), message, "{spec:?}");
+        }
+    }
+
+    #[test]
+    fn rmat_validate_is_reached_through_the_loader() {
+        let spec = rmat_with(|s| s.a = ppm(0));
+        match validate_generator("r", &GeneratorSpec::Rmat(spec.clone())).unwrap_err() {
+            | BenchError::Invalid {
+                name,
+                reason,
+            } => {
+                assert_eq!(name, "r");
+                assert_eq!(reason, spec.validate().unwrap_err());
+            },
+            | other => panic!("expected Invalid, got {other:?}"),
+        }
+        validate_generator("r", &GeneratorSpec::Rmat(rmat_with(|_| {}))).unwrap();
+
+        // The definition reaches the same check.
+        let def = BenchmarkDefinition {
+            name: "rmat-bad".to_string(),
+            description: "x".to_string(),
+            relations: vec![],
+            queries: vec![],
+            generator: Some(GeneratorSpec::Rmat(rmat_with(|s| s.scale = 27))),
+        };
+        match def.validate().unwrap_err() {
+            | BenchError::Invalid {
+                name,
+                reason,
+            } => {
+                assert_eq!(name, "rmat-bad");
+                assert!(reason.contains("scale 27"), "{reason}");
+            },
+            | other => panic!("expected Invalid, got {other:?}"),
         }
     }
 

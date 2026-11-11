@@ -307,6 +307,8 @@ fn dispatch(
         | GeneratorSpec::Job(spec) => {
             regenerate::<Job>(spec, clear, bench_name, out_dir, spec_hash)
         },
+        // Placeholder: Story 5 replaces this arm with `regenerate::<Rmat>`.
+        | GeneratorSpec::Rmat(_) => anyhow::bail!("the rmat generator is not wired yet"),
     }
 }
 
@@ -340,6 +342,8 @@ pub(crate) fn kind_name(spec: &GeneratorSpec) -> &'static str {
         | GeneratorSpec::Snap(_) => Snap::KIND,
         | GeneratorSpec::H2o(_) => H2o::KIND,
         | GeneratorSpec::Job(_) => Job::KIND,
+        // Placeholder: Story 5 replaces this arm with `Rmat::KIND`.
+        | GeneratorSpec::Rmat(_) => "rmat",
     }
 }
 
