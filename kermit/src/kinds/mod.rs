@@ -15,6 +15,7 @@ use kermit_bench::GeneratorSpec;
 mod h2o;
 mod job;
 mod lubm;
+mod rmat;
 mod snap;
 mod watdiv;
 
@@ -22,6 +23,7 @@ pub(crate) use {
     h2o::H2o,
     job::Job,
     lubm::{Lubm, LubmTools},
+    rmat::Rmat,
     snap::Snap,
     watdiv::{Watdiv, WatdivBasic, WatdivTools},
 };

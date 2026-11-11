@@ -25,7 +25,9 @@
 //! the same way, with [`BenchError::OutdatedCache`].
 
 use {
-    crate::kinds::{tools_from_env, BenchmarkKind, H2o, Job, Lubm, Snap, Watdiv, WatdivBasic},
+    crate::kinds::{
+        tools_from_env, BenchmarkKind, H2o, Job, Lubm, Rmat, Snap, Watdiv, WatdivBasic,
+    },
     anyhow::Context,
     kermit_bench::{BenchError, BenchmarkDefinition, GeneratorSpec},
     kermit_rdf::generator::{MetaHeader, Target},
@@ -307,8 +309,9 @@ fn dispatch(
         | GeneratorSpec::Job(spec) => {
             regenerate::<Job>(spec, clear, bench_name, out_dir, spec_hash)
         },
-        // Placeholder: Story 5 replaces this arm with `regenerate::<Rmat>`.
-        | GeneratorSpec::Rmat(_) => anyhow::bail!("the rmat generator is not wired yet"),
+        | GeneratorSpec::Rmat(spec) => {
+            regenerate::<Rmat>(spec, clear, bench_name, out_dir, spec_hash)
+        },
     }
 }
 
@@ -342,8 +345,7 @@ pub(crate) fn kind_name(spec: &GeneratorSpec) -> &'static str {
         | GeneratorSpec::Snap(_) => Snap::KIND,
         | GeneratorSpec::H2o(_) => H2o::KIND,
         | GeneratorSpec::Job(_) => Job::KIND,
-        // Placeholder: Story 5 replaces this arm with `Rmat::KIND`.
-        | GeneratorSpec::Rmat(_) => "rmat",
+        | GeneratorSpec::Rmat(_) => Rmat::KIND,
     }
 }
 
@@ -353,8 +355,9 @@ mod tests {
         super::*,
         crate::kinds::testing::{self, Probe},
         kermit_bench::{
-            H2oOrder, H2oSpec, JobSpec, LubmSpec, QueryDefinition, RelationSource, WatdivSpec,
-            WatdivStressSpec,
+            H2oOrder, H2oSpec, JobSpec, LubmSpec, QueryDefinition, RelationSource, RmatOrder,
+            RmatSpec, SnapQuery, WatdivSpec, WatdivStressSpec, DEFAULT_RMAT_A, DEFAULT_RMAT_B,
+            DEFAULT_RMAT_C,
         },
     };
 
@@ -997,5 +1000,123 @@ queries:
     fn kind_name_is_the_kinds_name() {
         let spec: GeneratorSpec = testing::spec().into();
         assert_eq!(kind_name(&spec), H2o::KIND);
+    }
+
+    /// A scale-4, edge-factor-2 R-MAT spec (32 edges of the 120 vertex pairs)
+    /// with two of the four queries: small enough to generate in a unit test.
+    fn rmat_spec(seed: u32, order: RmatOrder) -> GeneratorSpec {
+        GeneratorSpec::Rmat(RmatSpec {
+            scale: 4,
+            edge_factor: 2,
+            a: DEFAULT_RMAT_A,
+            b: DEFAULT_RMAT_B,
+            c: DEFAULT_RMAT_C,
+            seed,
+            order,
+            queries: Some(vec![SnapQuery::Triangle, SnapQuery::Clique4]),
+        })
+    }
+
+    /// `kind_name` is `Rmat::KIND` for an R-MAT spec: the YAML's `kind`.
+    #[test]
+    fn kind_name_of_an_rmat_spec_is_rmat() {
+        let spec = rmat_spec(1, RmatOrder::Shuffled);
+        assert_eq!(kind_name(&spec), "rmat");
+        assert_eq!(kind_name(&spec), <Rmat as BenchmarkKind>::KIND);
+    }
+
+    /// `kind: rmat` through `materialize`: a miss generates the `edge`
+    /// relation and the selected queries, each with a count, a hit reuses the
+    /// cache, another seed is `SpecDrift`, and `--force` wipes the cache and
+    /// regenerates.
+    #[test]
+    fn rmat_cache_misses_hits_drifts_and_regenerates() {
+        fn definition(spec: GeneratorSpec) -> BenchmarkDefinition {
+            BenchmarkDefinition {
+                name: "rmat-cache".to_string(),
+                description: "x".to_string(),
+                relations: vec![],
+                queries: vec![],
+                generator: Some(spec),
+            }
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let subdir = root.path().join("rmat-cache");
+        let meta_path = subdir.join("meta.json");
+        let read_meta = || -> serde_json::Value {
+            serde_json::from_str(&fs::read_to_string(&meta_path).unwrap()).unwrap()
+        };
+        let base = rmat_spec(1, RmatOrder::Shuffled);
+
+        // A miss generates one relation and the two selected queries.
+        let first = materialize(definition(base.clone()), root.path(), false).unwrap();
+        let names: Vec<&str> = first.relations.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["edge"]);
+        let mut queries: Vec<&str> = first.queries.iter().map(|q| q.name.as_str()).collect();
+        queries.sort_unstable();
+        assert_eq!(queries, ["clique4", "triangle"]);
+        assert!(
+            first.queries.iter().all(|q| q.expected.is_some()),
+            "every R-MAT query carries its exact count"
+        );
+        let meta = read_meta();
+        assert_eq!(meta["kind"], "rmat");
+        assert_eq!(meta["spec_hash"], base.spec_hash());
+        assert_eq!(meta["scale"], 4);
+        assert_eq!(meta["seed"], 1);
+        assert_eq!(meta["order"], "shuffled");
+
+        // A marker in the cache, and `meta.json` as it stands.
+        let marker = subdir.join("planted.marker");
+        fs::write(&marker, "planted").unwrap();
+        let meta_bytes = fs::read(&meta_path).unwrap();
+        let meta_modified = fs::metadata(&meta_path).unwrap().modified().unwrap();
+
+        // The same spec is a hit: the cache is loaded and nothing is written.
+        let hit = materialize(definition(base.clone()), root.path(), false).unwrap();
+        assert_eq!(hit.relations.len(), 1);
+        assert_eq!(hit.queries.len(), 2);
+        assert_eq!(
+            fs::metadata(&meta_path).unwrap().modified().unwrap(),
+            meta_modified,
+            "a hit regenerated the cache: meta.json was rewritten"
+        );
+        assert_eq!(fs::read(&meta_path).unwrap(), meta_bytes);
+        assert!(marker.exists(), "a hit must not touch the cache");
+
+        // Another seed is drift, and drift without --force deletes nothing.
+        let drifted = rmat_spec(2, RmatOrder::Shuffled);
+        match materialize(definition(drifted.clone()), root.path(), false).unwrap_err() {
+            | BenchError::SpecDrift {
+                name,
+                expected_hash,
+                actual_hash,
+                ..
+            } => {
+                assert_eq!(name, "rmat-cache");
+                assert_eq!(expected_hash, drifted.spec_hash());
+                assert_eq!(actual_hash, base.spec_hash());
+            },
+            | other => panic!("expected SpecDrift, got {other:?}"),
+        }
+        assert!(
+            marker.exists(),
+            "drift without --force must not delete the cache"
+        );
+        assert_eq!(fs::read(&meta_path).unwrap(), meta_bytes);
+
+        // --force wipes the cache and regenerates under the new spec. This
+        // one also changes the order, so that `meta.json` shows both fields
+        // of the spec reaching the generator.
+        let forced_spec = rmat_spec(2, RmatOrder::Sorted);
+        let forced = materialize(definition(forced_spec.clone()), root.path(), true).unwrap();
+        assert!(!marker.exists(), "--force must wipe the old cache");
+        assert_eq!(forced.relations.len(), 1);
+        assert_eq!(forced.queries.len(), 2);
+        let meta = read_meta();
+        assert_eq!(meta["spec_hash"], forced_spec.spec_hash());
+        assert_eq!(meta["seed"], 2);
+        assert_eq!(meta["order"], "sorted");
     }
 }
