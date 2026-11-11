@@ -122,6 +122,14 @@ fn key(u: u64, v: u64) -> u64 { (u.min(v) << 32) | u.max(v) }
 /// one-edge-at-a-time `HashSet` loop would also keep: the batching is
 /// unobservable.
 ///
+/// # Cost
+///
+/// A round that adds no key costs O(round · log m): its keys are looked up in
+/// the kept set by binary search, never merged. Each round that adds a key
+/// still costs one O(m) merge. Under the spec's validation (m ≤ n(n−1)/4,
+/// every quadrant at least 1 ppm) and the grid's skews the deficit shrinks
+/// geometrically, so the rounds are few and the draw budget bounds the work.
+///
 /// # Errors
 ///
 /// When `100 × m` draws have not found m distinct edges.
@@ -154,17 +162,22 @@ pub(crate) fn draw_edges(plan: &RmatPlan, seed: u32) -> anyhow::Result<Drawn> {
             }
         }
         draws += round;
-
-        // Two sorted runs, `kept` and `fresh`: the stable sort finds both and
-        // merges them in linear time. `kept` has room for `fresh`, since
-        // `kept.len() + round <= m`.
-        fresh.sort_unstable();
         let arrived = fresh.len();
-        let before = kept.len();
-        kept.append(&mut fresh);
-        kept.sort();
-        kept.dedup();
-        duplicates += (arrived - (kept.len() - before)) as u64;
+
+        // Drop the round's repeats, then every key `kept` already holds, by
+        // binary search: a round that adds nothing costs O(round · log m), not
+        // O(m).
+        fresh.sort_unstable();
+        fresh.dedup();
+        fresh.retain(|k| kept.binary_search(k).is_err());
+        duplicates += (arrived - fresh.len()) as u64;
+        if !fresh.is_empty() {
+            // Two sorted runs, `kept` and `fresh`: the stable sort finds both
+            // and merges them in linear time. `kept` has room for `fresh`,
+            // since `kept.len() + round <= m`.
+            kept.append(&mut fresh);
+            kept.sort();
+        }
     }
     Ok(Drawn {
         keys: kept,
@@ -232,8 +245,8 @@ mod tests {
         let plan = plan_for(8, 4, [500_000, 300_000, 100_000]);
         let mut rng = stream(1, RmatStep::Edges);
         let draws = 20_000usize;
-        let mut seen = [0usize; 4]; // top-left, top-right, bottom-left,
-                                    // bottom-right
+        // Quadrants in order: top-left, top-right, bottom-left, bottom-right.
+        let mut seen = [0usize; 4];
         for _ in 0..draws {
             let (u, v) = draw_edge(&mut rng, &plan);
             seen[usize::from(u >> 7 == 1) * 2 + usize::from(v >> 7 == 1)] += 1;
