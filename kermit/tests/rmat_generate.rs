@@ -240,7 +240,17 @@ fn the_edge_relation_is_symmetric_loop_free_and_exactly_2m_rows() {
         match generation.order {
             | RmatOrder::Sorted => assert!(ascending, "{label}: the rows are not sorted"),
             | RmatOrder::Shuffled => {
-                assert!(!ascending, "{label}: shuffled rows came out sorted")
+                assert!(!ascending, "{label}: shuffled rows came out sorted");
+                // Before the shuffle every row (u, v) at an even index is
+                // followed by its mirror (v, u) (spec § Rows), and the ids are
+                // relabelled, so sorting alone cannot tell a missing shuffle.
+                let mirrors_adjacent = rows
+                    .chunks_exact(2)
+                    .all(|pair| pair[1] == (pair[0].1, pair[0].0));
+                assert!(
+                    !mirrors_adjacent,
+                    "{label}: every mirrored pair is adjacent, so the rows were not shuffled"
+                );
             },
         }
 
