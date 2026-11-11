@@ -310,6 +310,8 @@ fn read_table<R: BufRead>(
     // The fields of one line borrow that line, which the next one overwrites,
     // so the vector's allocation is handed through `recycle` between lines.
     let mut spare: Vec<&'static str> = Vec::with_capacity(table.width());
+    // The ids parsed from the current row, so no column is parsed twice.
+    let mut ids: Vec<Option<usize>> = vec![None; table.width()];
     loop {
         line.clear();
         let read = reader
@@ -325,16 +327,10 @@ fn read_table<R: BufRead>(
         let text = String::from_utf8_lossy(&line);
         let mut fields: Vec<&str> = spare;
         csv::split_row(entry, line_no, &text, table.width(), &mut fields)?;
-        check_row(entry, table, line_no, &fields)?;
+        let mut row = Row::new(entry, line_no, &columns, &fields, &mut ids);
+        check_row(table, &mut row)?;
         for &(at, feed) in feeds {
-            emit_row(
-                entry,
-                line_no,
-                &columns,
-                &fields,
-                &feed.emit,
-                &mut buffers[at],
-            )?;
+            emit_row(&mut row, &feed.emit, &mut buffers[at])?;
             if buffers[at].len() >= BATCH_ROWS {
                 flush(writers, at, &mut buffers[at])?;
             }
@@ -360,13 +356,59 @@ fn recycle(mut fields: Vec<&str>) -> Vec<&'static str> {
         .collect()
 }
 
+/// One row of a table: its fields, and the ids parsed from them so far. The
+/// checks and every feed of the row share it, so a column is parsed at most
+/// once however many of them read it.
+struct Row<'a> {
+    entry: &'a str,
+    line_no: u64,
+    columns: &'a [&'a str],
+    fields: &'a [&'a str],
+    /// `ids[c]` is column `c`'s id once it has been parsed.
+    ids: &'a mut [Option<usize>],
+}
+
+impl<'a> Row<'a> {
+    /// A row with no id parsed yet; `ids` is reset and needs one slot per
+    /// column.
+    fn new(
+        entry: &'a str, line_no: u64, columns: &'a [&'a str], fields: &'a [&'a str],
+        ids: &'a mut [Option<usize>],
+    ) -> Self {
+        ids.fill(None);
+        Self {
+            entry,
+            line_no,
+            columns,
+            fields,
+            ids,
+        }
+    }
+
+    /// The id in `column`, parsed on first use (non-empty, all digits).
+    fn id(&mut self, column: usize) -> anyhow::Result<usize> {
+        if let Some(id) = self.ids[column] {
+            return Ok(id);
+        }
+        let id = csv::parse_id(
+            self.entry,
+            self.line_no,
+            self.columns[column],
+            self.fields[column],
+        )?;
+        self.ids[column] = Some(id);
+        Ok(id)
+    }
+}
+
 /// The checks that depend on a row's table: a comment replies to exactly one
 /// message, and `knows` lists each unordered pair once, smaller id first.
-fn check_row(entry: &str, table: Table, line_no: u64, fields: &[&str]) -> anyhow::Result<()> {
+fn check_row(table: Table, row: &mut Row<'_>) -> anyhow::Result<()> {
+    let (entry, line_no) = (row.entry, row.line_no);
     match table {
         | Table::Comment => {
-            let post = fields[COMMENT_REPLYOF_POST];
-            let comment = fields[COMMENT_REPLYOF_COMMENT];
+            let post = row.fields[COMMENT_REPLYOF_POST];
+            let comment = row.fields[COMMENT_REPLYOF_COMMENT];
             if post.is_empty() == comment.is_empty() {
                 bail!(
                     "{entry}:{line_no}: a comment replies to exactly one message, but \
@@ -375,8 +417,8 @@ fn check_row(entry: &str, table: Table, line_no: u64, fields: &[&str]) -> anyhow
             }
         },
         | Table::PersonKnowsPerson => {
-            let a = csv::parse_id(entry, line_no, "person1id", fields[0])?;
-            let b = csv::parse_id(entry, line_no, "person2id", fields[1])?;
+            let a = row.id(0)?;
+            let b = row.id(1)?;
             if a >= b {
                 bail!("{entry}:{line_no}: person1id {a} is not below person2id {b}");
             }
@@ -388,23 +430,20 @@ fn check_row(entry: &str, table: Table, line_no: u64, fields: &[&str]) -> anyhow
 
 /// Appends the tuples `emit` makes of one row. Every column it reads is
 /// required, except the `to` of a `PairIfSet`, which is read only when set.
-fn emit_row(
-    entry: &str, line_no: u64, columns: &[&str], fields: &[&str], emit: &Emit, out: &mut Tuples,
-) -> anyhow::Result<()> {
-    let id = |column: usize| csv::parse_id(entry, line_no, columns[column], fields[column]);
+fn emit_row(row: &mut Row<'_>, emit: &Emit, out: &mut Tuples) -> anyhow::Result<()> {
     match *emit {
         | Emit::Unary {
             column,
-        } => out.push(&[id(column)?]),
+        } => out.push(&[row.id(column)?]),
         | Emit::Pair {
             from,
             to,
-        } => out.push(&[id(from)?, id(to)?]),
+        } => out.push(&[row.id(from)?, row.id(to)?]),
         | Emit::PairBothWays {
             from,
             to,
         } => {
-            let (a, b) = (id(from)?, id(to)?);
+            let (a, b) = (row.id(from)?, row.id(to)?);
             out.push(&[a, b]);
             out.push(&[b, a]);
         },
@@ -412,8 +451,8 @@ fn emit_row(
             from,
             to,
         } => {
-            if !fields[to].is_empty() {
-                out.push(&[id(from)?, id(to)?]);
+            if !row.fields[to].is_empty() {
+                out.push(&[row.id(from)?, row.id(to)?]);
             }
         },
     }
@@ -609,7 +648,12 @@ mod generate_tests {
     #[test]
     fn a_comment_replies_to_exactly_one_message() {
         let comment = |post: &str, reply: &str| {
-            check_row("c.csv", Table::Comment, 7, &["1", "2", "3", post, reply])
+            let (columns, fields) = (["a", "b", "c", "d", "e"], ["1", "2", "3", post, reply]);
+            let mut ids = [None; 5];
+            check_row(
+                Table::Comment,
+                &mut Row::new("c.csv", 7, &columns, &fields, &mut ids),
+            )
         };
         assert!(comment("10", "").is_ok());
         assert!(comment("", "2").is_ok());
@@ -627,15 +671,24 @@ mod generate_tests {
 
     #[test]
     fn rows_of_other_tables_are_not_checked_for_replies() {
-        assert!(check_row("p.csv", Table::Post, 2, &["10", "2", "1", ""]).is_ok());
+        let (columns, fields) = (["a", "b", "c", "d"], ["10", "2", "1", ""]);
+        let mut ids = [None; 4];
+        let mut row = Row::new("p.csv", 2, &columns, &fields, &mut ids);
+        assert!(check_row(Table::Post, &mut row).is_ok());
     }
 
     #[test]
     fn emit_writes_what_each_kind_says() {
         let columns = ["id", "other"];
         let mut out = Tuples::new(2);
-        let mut push =
-            |emit: Emit, fields: &[&str]| emit_row("e.csv", 5, &columns, fields, &emit, &mut out);
+        let mut push = |emit: Emit, fields: &[&str]| {
+            let mut ids = [None; 2];
+            emit_row(
+                &mut Row::new("e.csv", 5, &columns, fields, &mut ids),
+                &emit,
+                &mut out,
+            )
+        };
         push(
             Emit::Pair {
                 from: 1,
@@ -673,11 +726,9 @@ mod generate_tests {
         ]]);
 
         let mut unary = Tuples::new(1);
+        let mut ids = [None; 2];
         emit_row(
-            "e.csv",
-            5,
-            &columns,
-            &["9", ""],
+            &mut Row::new("e.csv", 5, &columns, &["9", ""], &mut ids),
             &Emit::Unary {
                 column: 0,
             },
@@ -691,8 +742,14 @@ mod generate_tests {
     fn emit_refuses_an_empty_required_field_and_a_set_optional_one_that_is_no_id() {
         let columns = ["id", "other"];
         let mut out = Tuples::new(2);
-        let mut push =
-            |emit: Emit, fields: &[&str]| emit_row("e.csv", 5, &columns, fields, &emit, &mut out);
+        let mut push = |emit: Emit, fields: &[&str]| {
+            let mut ids = [None; 2];
+            emit_row(
+                &mut Row::new("e.csv", 5, &columns, fields, &mut ids),
+                &emit,
+                &mut out,
+            )
+        };
         let required = push(
             Emit::PairIfSet {
                 from: 0,
