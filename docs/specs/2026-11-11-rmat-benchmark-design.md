@@ -278,8 +278,10 @@ optimiser).
 
 **`kermit/tests/cli_rmat_gen.rs`**: `bench gen rmat` under a scratch
 `XDG_CACHE_HOME`, `KERMIT_WORKSPACE` and `CRITERION_HOME`: the flags and their
-defaults, the cache layout, a probability sum above 1 and a malformed
-probability rejected with exit 1.
+defaults, the cache layout; a probability sum above 1 rejected by `validate`
+with exit 1, and a malformed probability (`--a 0.1234567`) or an
+out-of-range `--scale` rejected by clap's value parser as a usage error, exit
+2 (as `--scale 0` is for the other kinds).
 
 **Unchanged and required to pass**: SNAP's tests and H2O's golden digests,
 which prove the shared-module move changes no output.
