@@ -7,11 +7,10 @@
 //! with the raw ids. A malformed line is an error that names where it is
 //! (#78), never a skipped line.
 
-mod counts;
-pub use counts::expected_counts;
 use {
     crate::{
         generator::{Generated, Generator},
+        graph::query_description,
         sink::RelationSink,
     },
     anyhow::{bail, Context},
@@ -20,7 +19,7 @@ use {
         cache::{download_verified, sha256_hex},
         QueryDefinition, SnapGraph, SnapQuery,
     },
-    kermit_ds::{RelationHeader, Tuples},
+    kermit_ds::Tuples,
     kermit_rdf::generator::Target,
     serde::{Deserialize, Serialize},
     std::{
@@ -31,13 +30,7 @@ use {
     },
 };
 
-/// The one relation every SNAP benchmark has.
-pub const EDGE: &str = "edge";
-
-/// `edge(src, dst)`.
-pub fn edge_header() -> RelationHeader {
-    RelationHeader::new(EDGE, vec!["src".to_string(), "dst".to_string()])
-}
+pub use crate::graph::{edge_header, expected_counts, rule, EDGE};
 
 /// A parsed, cleaned and symmetrised SNAP edge list.
 #[derive(Debug)]
@@ -152,33 +145,6 @@ fn last_segment(url: &str) -> &str { url.rsplit('/').next().unwrap_or(url) }
 pub fn url_stem(url: &str) -> Option<&str> {
     let stem = last_segment(url).split('.').next()?;
     (!stem.is_empty()).then_some(stem)
-}
-
-/// The Datalog rule for `query` (the spec's § Workload, verbatim).
-///
-/// `cycle4` closes with `edge(A, D)`, not `edge(D, A)`. Both run, and on a
-/// symmetric relation the two hold the same tuples, but when the plan puts
-/// `A` before `D`, `edge(D, A)` needs a second, reordered index of `edge`.
-pub fn rule(query: SnapQuery) -> &'static str {
-    match query {
-        | SnapQuery::Triangle => "T(A, B, C) :- edge(A, B), edge(B, C), edge(A, C).",
-        | SnapQuery::Path3 => "P(A, B, C, D) :- edge(A, B), edge(B, C), edge(C, D).",
-        | SnapQuery::Cycle4 => "C(A, B, C, D) :- edge(A, B), edge(B, C), edge(C, D), edge(A, D).",
-        | SnapQuery::Clique4 => {
-            "K(A, B, C, D) :- edge(A, B), edge(A, C), edge(A, D), edge(B, C), edge(B, D), edge(C, \
-             D)."
-        },
-    }
-}
-
-/// What a query's `expected` counts, for `benchmark.yml`.
-fn query_description(query: SnapQuery) -> &'static str {
-    match query {
-        | SnapQuery::Triangle => "6 × triangles",
-        | SnapQuery::Path3 => "3-step walks (vertices may repeat)",
-        | SnapQuery::Cycle4 => "closed 4-step walks, tr(A⁴): not 8 × 4-cycles",
-        | SnapQuery::Clique4 => "24 × 4-cliques",
-    }
 }
 
 /// Where a graph's `.gz` comes from.
