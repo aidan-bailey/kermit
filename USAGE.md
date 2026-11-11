@@ -577,6 +577,65 @@ bytes per column per row; see [`docs/benchmarks/H2O.md`](docs/benchmarks/H2O.md)
 committed `h2o` and `h2o-sorted` (N = 1e7) need no `bench gen`:
 `kermit bench run h2o -i all -a all --verify` generates on first use.
 
+### Generate a JOB benchmark (`bench gen job`)
+
+Generates one template of the Join Order Benchmark (Leis et al., VLDB 2015): the 2–6
+queries of template N over a real May 2013 IMDb snapshot, each alias's filters applied
+once by DuckDB during generation, and each query's `expected` taken from DuckDB's
+`COUNT(*)` of the original SQL. Output lands at
+`~/.cache/kermit/benchmarks/job-<template>-<tag>/`, so subsequent `bench run` invocations
+pick it up.
+
+```sh
+kermit bench gen job --template 6 --tag dev
+# → ~/.cache/kermit/benchmarks/job-6-dev/   (queries 6a–6f)
+kermit bench run job-6-dev -i all -a all --verify
+```
+
+`--template N` (1 to 33) and `--tag` are required; the only tunable is `--output-dir
+<PATH>` to write outside the default cache (generated benchmarks placed there are NOT
+auto-discovered by `bench list/fetch/run`). DuckDB is found through the environment, not
+a flag: `KERMIT_DUCKDB_BIN` if set, else `duckdb` on `PATH` (the dev shell provides it).
+
+The first generation builds the shared IMDb raw cache, `~/.cache/kermit/imdb/`, once for
+every template: 114 pinned query files, then a 1.26 GB download, then a build into
+`imdb.duckdb` of about 30 s, peaking near 6.5 GB on disk and leaving 2.65 GB. `bench clean
+--all` leaves it in place. See [`docs/benchmarks/JOB.md`](docs/benchmarks/JOB.md) for the
+translation rules and the memory each template needs. The 33 templates are committed as
+`job-1` … `job-33` and need no `bench gen`: `kermit bench run job-6 -i all -a all
+--verify` generates on first use.
+
+### Generate an LSQB benchmark (`bench gen lsqb`)
+
+Downloads an LDBC Social Network Benchmark archive at one scale factor, checks its SHA-256,
+and makes one streaming pass over it that writes the relations of LSQB's first four
+queries (`q1`, a 9-join path; `q2`, a 4-cycle; `q3`, a triangle; `q4`, a star), each with
+LSQB's published count as `expected`. Output lands at
+`~/.cache/kermit/benchmarks/lsqb-sf<SF>-<tag>/`, so subsequent `bench run` invocations pick
+it up, and the command prints `[gen lsqb] wrote <dir> (relations=…, queries=…)` on stderr.
+
+```sh
+kermit bench gen lsqb --scale 0.1 --tag dev
+# → ~/.cache/kermit/benchmarks/lsqb-sf0.1-dev/   (a 4.0 MB download)
+kermit bench run lsqb-sf0.1-dev -i all -a all --verify
+```
+
+`--scale SF` and `--tag` are required. The scale factor is one of `example`, `0.1`, `0.3`,
+`1`, `3`, `10`, `30`, `100` and `300`; `example` is vendored and downloads nothing.
+Tunables (optional): `--queries q2,q3` for a subset (default all four; only the relations
+they read are written), `--lsqb-mirror <URL>` to fetch the archive from another `http://`
+or `https://` host (the pinned digest is checked either way; falls back to
+`KERMIT_LSQB_MIRROR`) and `--output-dir <PATH>` to write outside the default cache
+(generated benchmarks placed there are NOT auto-discovered by `bench list/fetch/run`). A
+wrong digest fails before anything is parsed and leaves no cache.
+
+The answers outgrow the data: `q1` has 3.1 billion answers at SF 10 and 38.3 billion at
+SF 100, so time it with `bench run`, which only counts, and never with `kermit join`,
+which writes every row. See [`docs/benchmarks/LSQB.md`](docs/benchmarks/LSQB.md) for the
+download sizes and memory per scale factor. The committed `lsqb-sf0.1`, `lsqb-sf1`,
+`lsqb-sf10` and `lsqb-sf100` (`q2` to `q4` only) need no `bench gen`: `kermit bench run
+lsqb-sf0.1 -i all -a all --verify` generates on first use.
+
 ### Generate an R-MAT benchmark (`bench gen rmat`)
 
 Generates a synthetic R-MAT graph (Chakrabarti, Zhan and Faloutsos, SDM 2004): one
