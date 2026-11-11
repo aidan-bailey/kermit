@@ -123,9 +123,12 @@ registries = [
   "`kermit-bench/src/definition.rs`: the `GeneratorSpec` enum, one variant per generator kind, each wrapping a per-kind spec struct (its YAML block and its `bench gen` flags); every committed spec hash is pinned by `kermit-bench/tests/spec_hashes.rs`. Each kind has one `BenchmarkKind` impl in `kermit/src/kinds/`, dispatched by `kermit/src/materialize.rs` (`dispatch`, `kind_name`) and `kermit/src/bench/gen.rs` (`GenSubcommand`, `run`); `kinds_agree_across_yaml_cli_and_dispatch` checks the sites agree.",
   "`benchmarks/README.md`: one row per benchmark and generator kind.",
   "`docs/benchmarks/README.md`: the comparison table, one column per benchmark kind.",
+  "`USAGE.md`: one \"Generate … (`bench gen <kind>`)\" section per generator kind.",
+  "`README.md`: the `bench gen` example block, one line per generator kind.",
+  "`docs/specs/benchmarking-architecture.md`: its `bench gen` kind lists, one entry per generator kind.",
   "`kermit-generate/src/job/pins.rs`: the pinned digests of the 114 JOB query files, with a test asserting 33 templates; `docs/benchmarks/JOB.md` states the 33 templates and 465 relation files (CLAUDE.md:357).",
   "`CLAUDE.md`: the counts it states (9 crates, 16 standard join patterns, 3 valid (structure, algorithm) pairs, the 8 HashTrie Layout aliases) and its Component Reference Docs and Benchmark Reference Docs lists (CLAUDE.md:7,13,160,179).",
-  "`ARCHITECTURE.md`: the per-crate and per-component descriptions.",
+  "`ARCHITECTURE.md`: the per-crate and per-component descriptions, and the generator kind lists (the `kermit-generate` tree line and its two paragraphs, the generator-driven kind list, the `bench gen` kind lists).",
   "`docs/algorithms/`, `docs/data-structures/`, `docs/optimisers/`: one page per component (CLAUDE.md:17).",
 ]
 
