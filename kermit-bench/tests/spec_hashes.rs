@@ -20,8 +20,9 @@ use {
 };
 
 /// The `benchmarks/*.yml` files that carry a `generator:` block: 33 JOB
-/// templates, two each of H2O, SNAP, LUBM and WatDiv, and `watdiv-basic`.
-const COMMITTED_SPEC_COUNT: usize = 42;
+/// templates, two each of H2O, SNAP, LUBM and WatDiv, `watdiv-basic` and
+/// `rmat-example`.
+const COMMITTED_SPEC_COUNT: usize = 43;
 
 /// `(file name, spec_hash)` of every committed generator spec.
 const COMMITTED: &[(&str, &str)] = &[
@@ -174,6 +175,10 @@ const COMMITTED: &[(&str, &str)] = &[
         "ba3d3aa2a23847144902b694833e51bbaca085d4d5541750ff5e89907700f136",
     ),
     (
+        "rmat-example.yml",
+        "411e76726e1aaa21cc7761bc4cb0acde828edca1395c34605c9d9bd52d63f216",
+    ),
+    (
         "snap-amazon.yml",
         "1b8d1fff6438a623f252440e683d20a1b48521052e89256625827caab1991a00",
     ),
@@ -221,6 +226,10 @@ const OMITTED_DEFAULTS: &[(&str, &str)] = &[
         "job",
         "149660bf90c0f7c94cfd7222113541d13d53534ef173a22dff7fce1a4abfa737",
     ),
+    (
+        "rmat",
+        "29cf0f55544233806d7123ef949578de23a09a388a26bbe46ec325f58ee8f582",
+    ),
 ];
 
 /// `(form name, spec_hash)` of each form in `FULLY_POPULATED`.
@@ -244,6 +253,10 @@ const FULLY_POPULATED_HASHES: &[(&str, &str)] = &[
     (
         "h2o",
         "9157d32787a65b2b7eac369448d245147c41bd11cc7df8f5b7643d8f55f03dd1",
+    ),
+    (
+        "rmat",
+        "895b5113fa22c5a69ff985319ab62e4338b1052118817539fc5f4fd04bf8f7c1",
     ),
 ];
 
@@ -298,6 +311,13 @@ const KIND_FORMS: &[KindForms] = &[
         written: "kind: job\ntemplate: 6\n",
         changed: None,
     },
+    KindForms {
+        kind: "rmat",
+        omitted: "kind: rmat\nscale: 10\n",
+        written: "kind: rmat\nscale: 10\nedge_factor: 16\na: 0.57\nb: 0.19\nc: 0.19\nseed: 1\n\
+                  order: shuffled\n",
+        changed: Some("kind: rmat\nscale: 10\nseed: 2\n"),
+    },
 ];
 
 /// One spec with every optional key present and non-default, as the text
@@ -328,6 +348,11 @@ const FULLY_POPULATED: &[(&str, &str)] = &[
     (
         "h2o",
         "kind: h2o\nscale: 10000001\nseed: 109\norder: sorted\n",
+    ),
+    (
+        "rmat",
+        "kind: rmat\nscale: 11\nedge_factor: 8\na: 0.45\nb: 0.22\nc: 0.22\nseed: 7\norder: \
+         sorted\nqueries: [clique4, triangle]\n",
     ),
 ];
 

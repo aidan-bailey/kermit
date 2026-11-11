@@ -11,7 +11,7 @@
 use {
     crate::{
         kinds::{
-            BenchmarkKind, H2o, Job, Lubm, LubmTools, NoTools, Snap, Watdiv, WatdivBasic,
+            BenchmarkKind, H2o, Job, Lubm, LubmTools, NoTools, Rmat, Snap, Watdiv, WatdivBasic,
             WatdivTools,
         },
         materialize::workspace_root,
@@ -135,6 +135,18 @@ pub(crate) enum GenSubcommand {
         target: GenTarget,
     },
 
+    /// Generate a reproducible R-MAT synthetic graph benchmark
+    Rmat {
+        #[command(flatten)]
+        spec: kermit_bench::RmatSpec,
+
+        #[command(flatten)]
+        tools: NoTools,
+
+        #[command(flatten)]
+        target: GenTarget,
+    },
+
     /// Generate one Join Order Benchmark template on the fly (needs DuckDB)
     Job {
         #[command(flatten)]
@@ -180,6 +192,12 @@ pub(crate) fn run(subcommand: GenSubcommand) -> anyhow::Result<()> {
             tools,
             target,
         } => gen::<H2o>(spec, tools, target),
+
+        | GenSubcommand::Rmat {
+            spec,
+            tools,
+            target,
+        } => gen::<Rmat>(spec, tools, target),
 
         | GenSubcommand::Job {
             spec,
@@ -347,6 +365,129 @@ mod tests {
         }
     }
 
+    /// `--scale` is required and capped at `RMAT_MAX_SCALE`; every other flag
+    /// defaults to the YAML default; a flag that is given reaches the spec;
+    /// and a value outside any range, a probability that is not a number or
+    /// not a whole number of millionths, and a name outside an enum are all
+    /// refused at parse time, before the handler runs.
+    #[test]
+    fn rmat_flags_default_and_enforce_the_range() {
+        use kermit_bench::{
+            Probability, RmatOrder, RmatSpec, SnapQuery, DEFAULT_RMAT_A, DEFAULT_RMAT_B,
+            DEFAULT_RMAT_C, DEFAULT_RMAT_EDGE_FACTOR, DEFAULT_RMAT_SEED,
+        };
+
+        let parse = |extra: &[&str]| {
+            let mut argv = vec!["kermit", "bench", "gen", "rmat", "--tag", "t"];
+            argv.extend_from_slice(extra);
+            Cli::try_parse_from(argv)
+        };
+        let spec_of = |extra: &[&str]| -> RmatSpec {
+            let cli = parse(extra).unwrap_or_else(|e| panic!("{extra:?} did not parse: {e}"));
+            let Commands::Bench {
+                subcommand:
+                    BenchSubcommand::Gen {
+                        subcommand:
+                            GenSubcommand::Rmat {
+                                spec, ..
+                            },
+                    },
+                ..
+            } = cli.command
+            else {
+                panic!("not a `bench gen rmat` command");
+            };
+            spec
+        };
+
+        assert_eq!(spec_of(&["--scale", "10"]), RmatSpec {
+            scale: 10,
+            edge_factor: DEFAULT_RMAT_EDGE_FACTOR,
+            a: DEFAULT_RMAT_A,
+            b: DEFAULT_RMAT_B,
+            c: DEFAULT_RMAT_C,
+            seed: DEFAULT_RMAT_SEED,
+            order: RmatOrder::Shuffled,
+            queries: None,
+        });
+        let ppm = |value| Probability::from_ppm(value).unwrap();
+        assert_eq!(
+            spec_of(&[
+                "--scale",
+                "26",
+                "--edge-factor",
+                "1",
+                "--a",
+                "0.45",
+                "--b",
+                "0.22",
+                "--c",
+                "0.22",
+                "--seed",
+                "7",
+                "--order",
+                "sorted",
+                "--queries",
+                "clique4,triangle",
+            ]),
+            RmatSpec {
+                scale: 26,
+                edge_factor: 1,
+                a: ppm(450_000),
+                b: ppm(220_000),
+                c: ppm(220_000),
+                seed: 7,
+                order: RmatOrder::Sorted,
+                queries: Some(vec![SnapQuery::Clique4, SnapQuery::Triangle]),
+            }
+        );
+
+        // The messages name the flag and the value; the probability's own
+        // message is clap's `invalid value` text.
+        let refused = |extra: &[&str]| -> String {
+            let Err(error) = parse(extra) else {
+                panic!("{extra:?} was accepted");
+            };
+            error.to_string()
+        };
+        let message = refused(&["--scale", "27"]);
+        assert!(
+            message.contains("--scale") && message.contains("27"),
+            "{message}"
+        );
+        let message = refused(&["--scale", "0"]);
+        assert!(
+            message.contains("--scale") && message.contains('0'),
+            "{message}"
+        );
+        let message = refused(&["--scale", "10", "--edge-factor", "0"]);
+        assert!(message.contains("--edge-factor"), "{message}");
+        let message = refused(&["--scale", "10", "--a", "0.1234567"]);
+        assert!(
+            message.contains("--a")
+                && message.contains("0.1234567")
+                && message.contains("whole number of millionths"),
+            "{message}"
+        );
+        let message = refused(&["--scale", "10", "--b", "1.5"]);
+        assert!(message.contains("outside [0, 1]"), "{message}");
+        let message = refused(&["--scale", "10", "--c", "lots"]);
+        assert!(message.contains("is not a number"), "{message}");
+
+        let rejected: &[&[&str]] = &[
+            // no scale at all
+            &[],
+            // an order outside the enum, or spelled in another case
+            &["--scale", "10", "--order", "random"],
+            &["--scale", "10", "--order", "Sorted"],
+            // a query outside the enum
+            &["--scale", "10", "--queries", "triangle,pentagon"],
+        ];
+        for args in rejected {
+            assert!(parse(args).is_err(), "{args:?} should be rejected");
+        }
+    }
+
     /// Parses `bench gen <args>` (the kind first, its `--tag` among the
     /// flags) and returns the spec the subcommand carries, as the YAML
     /// `generator:` block would spell it.
@@ -369,6 +510,9 @@ mod tests {
                 spec, ..
             } => spec.into(),
             | GenSubcommand::H2o {
+                spec, ..
+            } => spec.into(),
+            | GenSubcommand::Rmat {
                 spec, ..
             } => spec.into(),
             | GenSubcommand::Job {
@@ -427,6 +571,36 @@ mod tests {
                 "kind: h2o\nscale: 12000000\nseed: 7\norder: sorted\n".to_string(),
             ),
             (
+                vec!["rmat", "--scale", "10", "--tag", "t"],
+                "kind: rmat\nscale: 10\n".to_string(),
+            ),
+            (
+                vec![
+                    "rmat",
+                    "--scale",
+                    "11",
+                    "--edge-factor",
+                    "8",
+                    "--a",
+                    "0.45",
+                    "--b",
+                    "0.22",
+                    "--c",
+                    "0.22",
+                    "--seed",
+                    "7",
+                    "--order",
+                    "sorted",
+                    "--queries",
+                    "clique4,triangle",
+                    "--tag",
+                    "t",
+                ],
+                "kind: rmat\nscale: 11\nedge_factor: 8\na: 0.45\nb: 0.22\nc: 0.22\nseed: \
+                 7\norder: sorted\nqueries: [clique4, triangle]\n"
+                    .to_string(),
+            ),
+            (
                 vec!["job", "--template", "6", "--tag", "t"],
                 "kind: job\ntemplate: 6\n".to_string(),
             ),
@@ -470,6 +644,10 @@ mod tests {
         assert_ne!(
             parse_gen(&["job", "--template", "6", "--tag", "t"]),
             parse_gen(&["job", "--template", "7", "--tag", "t"])
+        );
+        assert_ne!(
+            parse_gen(&["rmat", "--scale", "10", "--tag", "t"]),
+            parse_gen(&["rmat", "--scale", "10", "--seed", "2", "--tag", "t"])
         );
     }
 

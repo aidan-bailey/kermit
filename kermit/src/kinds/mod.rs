@@ -197,7 +197,7 @@ mod env_tests {
 #[cfg(test)]
 mod tests {
     use {
-        super::{BenchmarkKind, H2o, Job, Lubm, Snap, Watdiv, WatdivBasic},
+        super::{BenchmarkKind, H2o, Job, Lubm, Rmat, Snap, Watdiv, WatdivBasic},
         crate::{materialize::kind_name, Cli},
         clap::{Args, CommandFactory},
         kermit_bench::{BenchmarkDefinition, GeneratorSpec},
@@ -273,6 +273,7 @@ mod tests {
             Snap::KIND,
             Job::KIND,
             Lubm::KIND,
+            Rmat::KIND,
             Watdiv::KIND,
             WatdivBasic::KIND,
         ]
@@ -343,5 +344,6 @@ mod tests {
         assert_eq!(tool_env::<H2o>(), table(&[]));
         assert_eq!(tool_env::<Snap>(), table(&[]));
         assert_eq!(tool_env::<Job>(), table(&[]));
+        assert_eq!(tool_env::<Rmat>(), table(&[]));
     }
 }

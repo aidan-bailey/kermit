@@ -1,0 +1,6 @@
+name: rmat-example
+description: "R-MAT scale 10 (1,024 vertices, 32,768 edge rows once symmetrised) with Graph500 skew (a = 0.57, b = c = 0.19) and shuffled rows: the triangle and clique4 queries over one symmetric edge relation, with exact walk-semantics counts."
+generator:
+  kind: rmat
+  scale: 10
+  queries: [triangle, clique4]
