@@ -3,7 +3,10 @@
 **Date:** 2026-11-11
 **Status:** Design approved in conversation (2026-11-11). The user decided Q5/Q6 (drop
 them, decision 1) and the committed scale factors (0.1, 1, 10 and 100, decision 2), then
-approved the whole design. The written spec awaits the user's review.
+approved the whole design. The written spec was approved by the user on 2026-11-11
+(at 452fa4be); the archive pins, the vendored example's digest and the documentation
+sites were added after. Execution is supervised: the plan skeleton is
+`docs/superpowers/plans/2026-11-11-lsqb-benchmark.md`, for `/flow:draft`.
 **Scope:** A `kind: lsqb` generator that downloads an LDBC LSQB social-network archive,
 streams its CSV tables into binary relations through `kermit-generate`, and emits LSQB's
 Q1–Q4 with LSQB's published counts as `expected`. Committed YAMLs for SF 0.1, 1, 10 and
@@ -208,21 +211,45 @@ pub enum LsqbQuery { Q1, Q2, Q3, Q4 }   // kebab-case: q1 … q4
 
 - `LDBC_BASE = "https://datasets.ldbcouncil.org/lsqb"`.
 - For each remote scale factor: the archive's SHA-256 (64 lowercase hex), measured by
-  downloading each archive once.
+  downloading each archive once (2026-11-11, from `LDBC_BASE`):
+
+  | SF | Bytes | SHA-256 |
+  |---|---|---|
+  | 0.1 | 4025221 | `1b7a44c23b4adf7ddb0407cb194f33bf6f7c5ccc81b5e7fa1a67e88c1b2bcbd1` |
+  | 0.3 | 12261661 | `b5468702e77502ff4949b48b5786274053a4c70ff96e32e747841bfd6a406e5b` |
+  | 1 | 43893909 | `0d56264a388720addeb30cc6d5cd15f52c22505b87cc6cbff448ae4f30c2615d` |
+  | 3 | 130688937 | `8ec285f7c1228739edce1c2abd8c506a76db1ddaba5b506d73d6cd1879523d31` |
+  | 10 | 432215473 | `4f258746e0df49074edc6e79f41e6e2dbb3eef602714e2004c86b523553321bd` |
+  | 30 | 1307958261 | `25ed48bc0f6d99af8d277d23a29411d5ec1f8c142b409d7efff6c723793f89e1` |
+  | 100 | 4253351013 | `ecb5166b00de180d7697e083756c7053b7c02fbf7e8ae3a82b209a70d643b822` |
+  | 300 | 13132938060 | `5afded8874552162c88f1ffef01083be5901a2e01c5d80ee27671b619d674e8d` |
 - For each scale factor, `example` included: the four published counts in the table
   above, and `COUNTS_SOURCE`, the upstream file and commit, recorded in `meta.json`.
-- The vendored archive's SHA-256, checked by a unit test against the embedded bytes.
+- The vendored archive's SHA-256,
+  `33a580e99d74841f9d607f55668a743306daab66d6da8cfdb190f90c68dd90f9`, checked by a unit
+  test against the embedded bytes.
 
 ### The vendored example (`kermit-generate/vendor/lsqb/`)
 
-- `social-network-sfexample-merged-fk.tar.zst` (under 1 KB): upstream's
+Committed by the design session, beside this spec, since the committed bytes are the
+pin and another tar or zstd could produce different ones:
+
+- `social-network-sfexample-merged-fk.tar.zst` (879 bytes, SHA-256 above): upstream's
   `data/social-network-sfexample-merged-fk/` at `3e455f62` under the top directory
-  `social-network-sfexample-merged-fk/`, made from upstream's `data/` directory with
+  `social-network-sfexample-merged-fk/` (a directory entry, then the 21 CSV files),
+  made from upstream's `data/` directory with GNU tar 1.35 and zstd 1.5.7:
   `tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -cf -
   social-network-sfexample-merged-fk | zstd -19 -o social-network-sfexample-merged-fk.tar.zst`.
 - `LICENSE.txt` and `NOTICE.txt` copied from upstream, and a `README.md` naming the
-  source, the commit and the command above.
+  source, the commit, the digest and the command above.
 - Embedded with `include_bytes!`, so `scale: example` reads no file at run time.
+
+The example satisfies every check of § The generator: its headers are the ones in §
+Measured facts, `knows` holds each pair once with `person1id < person2id`, each comment
+replies to exactly one message, and comment ids (1–6) are disjoint from post ids (10,
+20). The hosted archives share its layout: a directory entry for the top directory,
+then `<top>/<Table>.csv` entries, among others the generator reads past (SF 0.1 has 27
+entries: the directory, a `.gitignore` and 25 files).
 
 ### The source
 
@@ -390,7 +417,8 @@ Parquet); the doc says so.
 | `kermit-bench` unit tests | `scale` from a number and from a string, canonical serialisation, an unknown scale names the accepted values; `queries` empty or repeated is refused | — |
 | `kermit-bench/tests/spec_hashes.rs` | the four committed YAMLs and the omitted-`queries` form keep their spec hashes | — |
 | `kermit-generate` unit tests (`lsqb/csv.rs`, `lsqb/mod.rs`) | field splitting, NULL, field count, bad and oversized ids, header mismatch; `LsqbSource::for_scale` with and without a mirror and a trailing `/`; the embedded archive's digest equals its pin | — |
-| `kermit-generate/tests/lsqb.rs` | `example`: the 17 relation files, `benchmark.yml` with q1–q4 and `expected` 8, 3, 6, 8, `meta.json` extras, golden SHA-256 digests of each relation's data; a `queries` subset writes only the relations it reads; each check in § The generator fails on a small malformed archive built in the test; a `Remote` source on a loopback server generates, and a wrong digest fails with `BenchError::Integrity` and leaves no `meta.json` | — |
+| `kermit-generate/tests/lsqb.rs` | `example`: the 17 relation files, `benchmark.yml` with q1–q4 and `expected` 8, 3, 6, 8, `meta.json` extras, golden SHA-256 digests of each relation's data; a `queries` subset writes only the relations it reads; `knows` holds each pair both ways | — |
+| `kermit-generate/tests/lsqb_errors.rs` | each check in § The generator fails on a small malformed archive built in the test and served on loopback; a `Remote` source on a loopback server generates and its archive is deleted afterwards; a wrong digest fails with `BenchError::Integrity` and leaves no `meta.json` | — |
 | `kermit/tests/lsqb_generate.rs` | `example` generated into `bench_dir(…)`, then `assert_every_cell_answers_expected`: every query verified on every cell under every optimiser | — |
 | `kermit/tests/cli_lsqb_gen.rs` | `bench gen lsqb --scale example` end to end (`XDG_CACHE_HOME`, `KERMIT_WORKSPACE`, `CRITERION_HOME`); `--scale 0.1 --lsqb-mirror http://127.0.0.1:…` serving wrong bytes fails on the digest, requests `/social-network-sf0.1-merged-fk.tar.zst`, and leaves no cache; `KERMIT_LSQB_MIRROR` does the same; a non-http mirror is refused | — |
 | `kinds` unit tests | the marker lists of the two hand-written tests | — |
@@ -400,9 +428,14 @@ serves itself.
 
 ## Measurements owed
 
-Run through `loom job` with a scratch `XDG_CACHE_HOME`, never the shared cache:
+Measurement 1 is the design session's, before the plan is drafted: its digests are
+facts the plan's `pins.rs` copies, never values a developer measures or invents.
+Measurements 2–4 need the finished generator and run after the plan, by the design
+session or a follow-up one, through `loom job` with a scratch `XDG_CACHE_HOME`, never
+the shared cache:
 
-1. Download every remote archive once, record its SHA-256 in `pins.rs`, delete it.
+1. Download every remote archive once and record its size and SHA-256 in § Pins (done
+   2026-11-11).
 2. For SF 0.1, 1, 10 and 100, with DuckDB over the generated Parquet: no relation holds
    a duplicate row; `Comment` and `Post` ids are disjoint; every `knows` pair is stored
    once; each query's `count(*)` equals the published count (SF 100: q2–q4).
@@ -418,10 +451,21 @@ Run through `loom job` with a scratch `XDG_CACHE_HOME`, never the shared cache:
   rows, generator and bench peak memory, Q1 answers).
 - `docs/benchmarks/README.md`: an index entry and a comparison-matrix column with every
   row filled.
-- `benchmarks/README.md`: the `kind: lsqb` field table.
+- `benchmarks/README.md`: the `kind: lsqb` field table, a bullet for the four committed
+  YAMLs, `lsqb` in the `generator.kind` row, and its scale values (`example`, `0.1` to
+  `300`) in the `generator.scale` row.
 - `CLAUDE.md`: a `bench gen lsqb` line in Build Commands, an entry in Benchmark Reference
   Docs, `lsqb` in the kind lists (the `kermit-generate` architecture entry, the
   declarative-generator gotcha, the "six kinds" count in the recipe).
+- `ARCHITECTURE.md`: `lsqb` in its kind lists (the crate tree's `kermit-generate` line,
+  the `kermit-generate` paragraphs, the generator-driven YAML bullet, the `bench gen`
+  list and the "adding a benchmark" step).
+- `docs/specs/benchmarking-architecture.md`: `lsqb` in its `bench gen` lists.
+- `kermit-generate/src/lib.rs`: `lsqb` in the module doc's generator list.
+
+`docs/benchmarks/LSQB.md`'s scale-ceiling table is first written from § Measured facts,
+and the generator's own columns (time, peak memory, Parquet size) are added once
+Measurements owed 3 is done, after the plan.
 
 ## Findings recorded, not fixed
 
