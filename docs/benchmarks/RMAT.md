@@ -347,12 +347,12 @@ values), so the benchmark node's 15 MiB L3 falls near scale 15:
 
 | scale | rows (2m) | flat bytes |
 |---|---|---|
-| 10 | 32,768 | 512 KB (Oxford's largest) |
-| 13 | 262,144 | 4 MB |
-| 15 | 1,048,576 | 16 MB |
-| 16 | 2,097,152 | 32 MB |
-| 20 | 33,554,432 | 512 MB |
-| 24 | 536,870,912 | 8.6 GB |
+| 10 | 32,768 | 512 KiB (Oxford's largest) |
+| 13 | 262,144 | 4 MiB |
+| 15 | 1,048,576 | 16 MiB |
+| 16 | 2,097,152 | 32 MiB |
+| 20 | 33,554,432 | 512 MiB |
+| 24 | 536,870,912 | 8 GiB |
 
 The proposed grid points 16, 20 and 24 therefore all sit above L3; see
 [Measurement ladder and NetworKit validation](#measurement-ladder-and-networkit-validation)
@@ -361,7 +361,7 @@ for how the committed grid is chosen.
 | Quantity | Cost | Notes |
 |----------|------|-------|
 | Draw time | m × scale bounded draws | 6.4 billion at scale 24, single-threaded (a parallel generator would have to stay byte-identical, so there is none), plus the redraws |
-| Generation memory | about 17 GB peak at scale 24 (m = 268M) | The sorted keys 2.1 GB, the permutation 128 MB, the rows 8.6 GB, and the oracle's CSR about 6.4 GB more. An estimate from the sizes, to be replaced by the measured peak RSS |
+| Generation memory | about 16 GiB peak at scale 24 (m = 268M) | The sorted keys 2 GiB, the permutation 128 MiB, the rows 8 GiB, and the oracle's CSR about 6 GiB more. An estimate from the sizes, to be replaced by the measured peak RSS |
 | Row count | at most 4,294,967,295 | A relation's rows are addressed by a 4-byte `RowId`; `validate` refuses a spec above it |
 | Result sizes | grow with skew and scale | The joins stream every answer to a counter, but timing them still enumerates every row; `path3` and `cycle4` can be far larger than `triangle` and `clique4` |
 
