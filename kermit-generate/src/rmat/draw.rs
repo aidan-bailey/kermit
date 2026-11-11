@@ -5,6 +5,7 @@
 use {
     super::plan::RmatPlan,
     crate::rng::{mix, SplitMix64},
+    anyhow::bail,
     kermit_bench::Probability,
 };
 
@@ -84,12 +85,102 @@ pub(crate) fn permutation(vertices: usize, seed: u32) -> Vec<usize> {
     ids
 }
 
+/// The draw budget: a spec that needs more than this many draws per wanted
+/// edge is an error naming what it drew, not a hang. The reference skews need
+/// well under 2 per edge at the grid's sizes.
+pub(crate) const DRAW_BUDGET_PER_EDGE: u64 = 100;
+
+/// What [`draw_edges`] kept and what it dropped on the way.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Drawn {
+    /// The m distinct undirected edges over the raw ids, each
+    /// `min << 32 | max`, sorted ascending.
+    pub(crate) keys: Vec<u64>,
+    /// Every edge drawn, kept or not.
+    pub(crate) draws: u64,
+    /// Draws with `u == v`, dropped.
+    pub(crate) self_loops: u64,
+    /// Draws of an edge already drawn (in this round or an earlier one),
+    /// dropped.
+    pub(crate) duplicates: u64,
+    /// The rounds it took.
+    pub(crate) rounds: u32,
+}
+
+/// The key of the undirected edge `{u, v}`: `min << 32 | max`. Raw ids fit 32
+/// bits, since `scale <= 26`.
+fn key(u: u64, v: u64) -> u64 { (u.min(v) << 32) | u.max(v) }
+
+/// Exactly m distinct non-loop undirected edges, redrawn until reached.
+///
+/// Round by round: draw exactly the deficit `m - kept` edges from the `Edges`
+/// stream, dropping self-loops; sort the new keys, merge them into the kept
+/// ones and drop repeats. A round never overshoots, since it draws only the
+/// deficit, and the loop ends only when a round's every draw was new, so the
+/// m-th distinct edge is the last one drawn. The kept set is therefore exactly
+/// the first m distinct non-loop edges of the stream, which a
+/// one-edge-at-a-time `HashSet` loop would also keep: the batching is
+/// unobservable.
+///
+/// # Errors
+///
+/// When `100 × m` draws have not found m distinct edges.
+pub(crate) fn draw_edges(plan: &RmatPlan, seed: u32) -> anyhow::Result<Drawn> {
+    let m = plan.edges();
+    let budget = DRAW_BUDGET_PER_EDGE * m;
+    let mut rng = stream(seed, RmatStep::Edges);
+    let mut kept: Vec<u64> = Vec::with_capacity(usize::try_from(m)?);
+    let (mut draws, mut self_loops, mut duplicates, mut rounds) = (0u64, 0u64, 0u64, 0u32);
+    while (kept.len() as u64) < m {
+        if draws >= budget {
+            bail!(
+                "the rmat draw made {draws} draws for {} of {m} distinct edges, over its budget \
+                 of {DRAW_BUDGET_PER_EDGE} × m; lower edge_factor or the skew",
+                kept.len()
+            );
+        }
+        let deficit = m - kept.len() as u64;
+        // The last round before the budget runs out may draw less than the
+        // deficit; the next pass then reports the error.
+        let round = deficit.min(budget - draws);
+        rounds += 1;
+        let mut fresh: Vec<u64> = Vec::with_capacity(usize::try_from(round)?);
+        for _ in 0..round {
+            let (u, v) = draw_edge(&mut rng, plan);
+            if u == v {
+                self_loops += 1;
+            } else {
+                fresh.push(key(u, v));
+            }
+        }
+        draws += round;
+
+        // Two sorted runs, `kept` and `fresh`: the stable sort finds both and
+        // merges them in linear time. `kept` has room for `fresh`, since
+        // `kept.len() + round <= m`.
+        fresh.sort_unstable();
+        let arrived = fresh.len();
+        let before = kept.len();
+        kept.append(&mut fresh);
+        kept.sort();
+        kept.dedup();
+        duplicates += (arrived - (kept.len() - before)) as u64;
+    }
+    Ok(Drawn {
+        keys: kept,
+        draws,
+        self_loops,
+        duplicates,
+        rounds,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use {
         super::*,
         crate::{
-            rmat::plan::fixtures::{plan_for, GRAPH500},
+            rmat::plan::fixtures::{plan_for, GRAPH500, SKEWS, UNIFORM},
             rng::{mix, SplitMix64},
         },
         std::collections::HashSet,
@@ -224,6 +315,142 @@ mod tests {
             permutation(64, 3),
             other,
             "the Permute and Edges streams differ"
+        );
+    }
+
+    /// The sequential loop `draw_edges` must equal: draw one edge at a time
+    /// from the `Edges` stream, drop self-loops, and stop at the m-th distinct
+    /// key. Returns the sorted keys and the counts a `Drawn` records.
+    fn sequential(plan: &RmatPlan, seed: u32) -> (Vec<u64>, u64, u64, u64) {
+        let mut rng = stream(seed, RmatStep::Edges);
+        let mut seen = HashSet::new();
+        let (mut draws, mut self_loops, mut duplicates) = (0, 0, 0);
+        while (seen.len() as u64) < plan.edges() {
+            draws += 1;
+            let (u, v) = draw_edge(&mut rng, plan);
+            if u == v {
+                self_loops += 1;
+            } else if !seen.insert((u.min(v) << 32) | u.max(v)) {
+                duplicates += 1;
+            }
+        }
+        let mut keys: Vec<u64> = seen.into_iter().collect();
+        keys.sort_unstable();
+        (keys, draws, self_loops, duplicates)
+    }
+
+    /// The degree of every raw vertex over `keys`.
+    fn degrees(keys: &[u64], vertices: u64) -> Vec<u64> {
+        let mut degree = vec![0u64; vertices as usize];
+        for key in keys {
+            degree[(key >> 32) as usize] += 1;
+            degree[(key & 0xffff_ffff) as usize] += 1;
+        }
+        degree
+    }
+
+    #[test]
+    fn the_batched_rounds_equal_a_sequential_loop() {
+        for (name, abc) in SKEWS {
+            let plan = plan_for(8, 4, abc);
+            let drawn = draw_edges(&plan, 1).unwrap();
+            let (keys, draws, self_loops, duplicates) = sequential(&plan, 1);
+            assert_eq!(drawn.keys, keys, "{name}: keys");
+            assert_eq!(drawn.draws, draws, "{name}: draws");
+            assert_eq!(drawn.self_loops, self_loops, "{name}: self-loops");
+            assert_eq!(drawn.duplicates, duplicates, "{name}: duplicates");
+        }
+    }
+
+    #[test]
+    fn it_keeps_exactly_m_distinct_edges_and_no_self_loop() {
+        for (name, abc) in SKEWS {
+            let plan = plan_for(8, 4, abc);
+            let drawn = draw_edges(&plan, 5).unwrap();
+            assert_eq!(drawn.keys.len() as u64, plan.edges(), "{name}");
+            assert!(
+                drawn.keys.windows(2).all(|pair| pair[0] < pair[1]),
+                "{name}: keys are strictly ascending, so distinct"
+            );
+            for key in &drawn.keys {
+                let (lo, hi) = (key >> 32, key & 0xffff_ffff);
+                assert!(
+                    lo < hi,
+                    "{name}: {lo} and {hi} are not an edge's ends, smaller first"
+                );
+                assert!(
+                    hi < plan.vertices(),
+                    "{name}: {hi} is outside the vertex set"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_draw_is_accounted_for() {
+        for (name, abc) in SKEWS {
+            let plan = plan_for(8, 4, abc);
+            let drawn = draw_edges(&plan, 1).unwrap();
+            assert_eq!(
+                drawn.keys.len() as u64 + drawn.self_loops + drawn.duplicates,
+                drawn.draws,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_skewed_first_round_leaves_a_deficit_for_a_later_one() {
+        let drawn = draw_edges(&plan_for(8, 4, GRAPH500), 1).unwrap();
+        assert!(drawn.rounds >= 2, "{} round(s)", drawn.rounds);
+        assert!(drawn.duplicates > 0 && drawn.self_loops > 0);
+    }
+
+    #[test]
+    fn the_same_plan_and_seed_draw_the_same_edges() {
+        let plan = plan_for(8, 4, GRAPH500);
+        assert_eq!(draw_edges(&plan, 1).unwrap(), draw_edges(&plan, 1).unwrap());
+        assert_ne!(
+            draw_edges(&plan, 1).unwrap().keys,
+            draw_edges(&plan, 2).unwrap().keys
+        );
+    }
+
+    #[test]
+    fn a_pathological_skew_exhausts_the_budget() {
+        // Valid (m = 1024 is far below half of 523,776 pairs), but almost every
+        // edge is the self-loop (0, 0): about 3 draws in 100,000 leave it.
+        let plan = plan_for(10, 1, [999_997, 1, 1]);
+        let err = draw_edges(&plan, 1).unwrap_err().to_string();
+        assert!(
+            err.starts_with("the rmat draw made 102400 draws for "),
+            "{err}"
+        );
+        assert!(
+            err.ends_with(
+                " of 1024 distinct edges, over its budget of 100 × m; lower edge_factor or the \
+                 skew"
+            ),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn uniform_degrees_average_two_m_over_n_and_graph500_has_a_hub() {
+        let uniform = plan_for(10, 8, UNIFORM);
+        let uniform_degrees = degrees(&draw_edges(&uniform, 1).unwrap().keys, uniform.vertices());
+        // Every edge adds one to two vertices: the mean is 2m / n = 16 exactly.
+        assert_eq!(uniform_degrees.iter().sum::<u64>(), 2 * uniform.edges());
+        assert_eq!(2 * uniform.edges() / uniform.vertices(), 16);
+        let uniform_max = *uniform_degrees.iter().max().unwrap();
+        assert!(uniform_max < 64, "uniform maximum degree {uniform_max}");
+
+        let skewed = plan_for(10, 8, GRAPH500);
+        let skewed_degrees = degrees(&draw_edges(&skewed, 1).unwrap().keys, skewed.vertices());
+        let skewed_max = *skewed_degrees.iter().max().unwrap();
+        assert!(
+            skewed_max > 2 * uniform_max,
+            "Graph500 maximum degree {skewed_max}, uniform {uniform_max}"
         );
     }
 }
