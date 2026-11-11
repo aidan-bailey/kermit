@@ -368,6 +368,17 @@ today, and calls the hook once per fixture.
 
 Do **not** change other kinds' generators while adding one (Priorities item 6).
 
+**Amendment 1 (2026-11-11, after LSQB).** LSQB was the first kind added through the recipe end to
+end. Three additions came from that run; CLAUDE.md holds the current text:
+
+- Step 1: the new `GeneratorSpec` variant breaks the binary's exhaustive matches until step 5 adds
+  the kind, so the two steps land together, or step 1 adds temporary arms that step 5 replaces.
+- Step 2: a generator that the shared layer cannot serve extends it additively, as its own step
+  with its own tests (`RelationSink::open_many`).
+- Step 7: a test that downloads points `HTTPS_PROXY` / `HTTP_PROXY` at a closed loopback port, so a
+  broken URL or mirror fails offline; the loopback server, copied in `cli_snap_gen.rs` and
+  `cli_lsqb_gen.rs`, moves into `kermit/tests/common/` before a third copy.
+
 ## Documentation
 
 - CLAUDE.md: the recipe above; the `bench gen watdiv-basic` and `bench gen lubm --queries` lines in

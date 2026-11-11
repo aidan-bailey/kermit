@@ -1,0 +1,5 @@
+name: lsqb-sf1
+description: "LSQB q1 to q4 over the LDBC SNB social network at SF 1 (a 44 MB download)"
+generator:
+  kind: lsqb
+  scale: 1

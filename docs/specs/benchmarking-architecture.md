@@ -21,10 +21,10 @@ three management subcommands, and one generation subcommand:
 - **`bench fetch`** — Pre-fetch (download) one or all workloads and verify
   declared `sha256` digests.
 - **`bench clean`** — Remove cached workload data.
-- **`bench gen [watdiv|watdiv-basic|lubm|snap|h2o|job|rmat]`** — Generate a fresh
+- **`bench gen [watdiv|watdiv-basic|lubm|snap|h2o|job|lsqb|rmat]`** — Generate a fresh
   benchmark on the fly (materialises generator-driven data through the kind
   layer, `kermit/src/kinds/`: `kermit-rdf` for the RDF kinds, `kermit-generate`
-  for `snap`, `h2o`, `job` and `rmat`).
+  for `snap`, `h2o`, `job`, `lsqb` and `rmat`).
 
 ```
 benchmarks/*.yml (named workloads, ZivaHub URLs)
@@ -34,7 +34,7 @@ kermit bench run            Criterion on a YAML-defined workload (CLI)
 kermit bench probe          Criterion-free screen of a YAML-defined workload (CLI)
 kermit bench join           Criterion on user-supplied data (CLI)
 kermit bench ds             Criterion on single DS from file (CLI)
-kermit bench gen <kind>     Materialise a generator benchmark (CLI): watdiv, watdiv-basic, lubm, snap, h2o, job, rmat
+kermit bench gen <kind>     Materialise a generator benchmark (CLI): watdiv, watdiv-basic, lubm, snap, h2o, job, lsqb, rmat
 ```
 
 ## The query lifecycle
@@ -177,7 +177,7 @@ timing and compare its result count with the YAML's `expected`).
    `load_benchmark`, and `load_cached_benchmark`.
 2. Materialise each workload via `materialize::materialize` — for
    generator-driven benchmarks (every generator kind: watdiv, watdiv-basic,
-   lubm, snap, h2o, job, rmat) this generates the data on demand, through the same
+   lubm, snap, h2o, job, lsqb, rmat) this generates the data on demand, through the same
    `BenchmarkKind` impl in the kind layer that `bench gen` runs, and enforces
    spec-hash drift detection (erroring unless `--force`; the kind's tool
    check runs before `--force` removes a drifted cache); static workloads

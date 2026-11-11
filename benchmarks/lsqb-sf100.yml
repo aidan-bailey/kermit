@@ -1,0 +1,6 @@
+name: lsqb-sf100
+description: "LSQB q2 to q4 over the LDBC SNB social network at SF 100 (a 4.25 GB download); q1, with 38.3 billion answers, is left out"
+generator:
+  kind: lsqb
+  scale: 100
+  queries: [q2, q3, q4]

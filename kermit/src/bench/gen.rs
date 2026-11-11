@@ -11,8 +11,8 @@
 use {
     crate::{
         kinds::{
-            BenchmarkKind, H2o, Job, Lubm, LubmTools, NoTools, Rmat, Snap, Watdiv, WatdivBasic,
-            WatdivTools,
+            BenchmarkKind, H2o, Job, Lsqb, LsqbTools, Lubm, LubmTools, NoTools, Rmat, Snap, Watdiv,
+            WatdivBasic, WatdivTools,
         },
         materialize::workspace_root,
     },
@@ -158,6 +158,18 @@ pub(crate) enum GenSubcommand {
         #[command(flatten)]
         target: GenTarget,
     },
+
+    /// Generate an LSQB subgraph-query benchmark (LDBC SNB social network)
+    Lsqb {
+        #[command(flatten)]
+        spec: kermit_bench::LsqbSpec,
+
+        #[command(flatten)]
+        tools: LsqbTools,
+
+        #[command(flatten)]
+        target: GenTarget,
+    },
 }
 
 /// Runs a parsed `bench gen <kind>` through its handler.
@@ -204,6 +216,12 @@ pub(crate) fn run(subcommand: GenSubcommand) -> anyhow::Result<()> {
             tools,
             target,
         } => gen::<Job>(spec, tools, target),
+
+        | GenSubcommand::Lsqb {
+            spec,
+            tools,
+            target,
+        } => gen::<Lsqb>(spec, tools, target),
     }
 }
 
@@ -527,6 +545,9 @@ mod tests {
             | GenSubcommand::WatdivBasic {
                 spec, ..
             } => spec.into(),
+            | GenSubcommand::Lsqb {
+                spec, ..
+            } => spec.into(),
         }
     }
 
@@ -616,6 +637,22 @@ mod tests {
                 vec!["watdiv-basic", "--scale", "7", "--tag", "t"],
                 "kind: watdiv-basic\nscale: 7\n".to_string(),
             ),
+            (
+                vec!["lsqb", "--scale", "0.1", "--tag", "t"],
+                "kind: lsqb\nscale: 0.1\n".to_string(),
+            ),
+            (
+                vec![
+                    "lsqb",
+                    "--scale",
+                    "100",
+                    "--queries",
+                    "q2,q3,q4",
+                    "--tag",
+                    "t",
+                ],
+                "kind: lsqb\nscale: 100\nqueries: [q2, q3, q4]\n".to_string(),
+            ),
         ];
         for (args, yaml) in &cases {
             assert_eq!(
@@ -644,6 +681,10 @@ mod tests {
         assert_ne!(
             parse_gen(&["job", "--template", "6", "--tag", "t"]),
             parse_gen(&["job", "--template", "7", "--tag", "t"])
+        );
+        assert_ne!(
+            parse_gen(&["lsqb", "--scale", "0.1", "--tag", "t"]),
+            parse_gen(&["lsqb", "--scale", "1", "--tag", "t"])
         );
         assert_ne!(
             parse_gen(&["rmat", "--scale", "10", "--tag", "t"]),

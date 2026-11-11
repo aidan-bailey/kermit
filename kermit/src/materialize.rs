@@ -26,7 +26,7 @@
 
 use {
     crate::kinds::{
-        tools_from_env, BenchmarkKind, H2o, Job, Lubm, Rmat, Snap, Watdiv, WatdivBasic,
+        tools_from_env, BenchmarkKind, H2o, Job, Lsqb, Lubm, Rmat, Snap, Watdiv, WatdivBasic,
     },
     anyhow::Context,
     kermit_bench::{BenchError, BenchmarkDefinition, GeneratorSpec},
@@ -309,6 +309,9 @@ fn dispatch(
         | GeneratorSpec::Job(spec) => {
             regenerate::<Job>(spec, clear, bench_name, out_dir, spec_hash)
         },
+        | GeneratorSpec::Lsqb(spec) => {
+            regenerate::<Lsqb>(spec, clear, bench_name, out_dir, spec_hash)
+        },
         | GeneratorSpec::Rmat(spec) => {
             regenerate::<Rmat>(spec, clear, bench_name, out_dir, spec_hash)
         },
@@ -345,6 +348,7 @@ pub(crate) fn kind_name(spec: &GeneratorSpec) -> &'static str {
         | GeneratorSpec::Snap(_) => Snap::KIND,
         | GeneratorSpec::H2o(_) => H2o::KIND,
         | GeneratorSpec::Job(_) => Job::KIND,
+        | GeneratorSpec::Lsqb(_) => Lsqb::KIND,
         | GeneratorSpec::Rmat(_) => Rmat::KIND,
     }
 }

@@ -22,7 +22,7 @@ kermit/
 ├── kermit-algos/    # Join algorithms + query optimisers
 ├── kermit-bench/    # Benchmark definitions, discovery, caching
 ├── kermit-rdf/      # RDF/SPARQL pipelines (WatDiv, LUBM generators)
-├── kermit-generate/ # Layer shared by the non-RDF generators (H2O #95, SNAP #96, JOB #97, R-MAT)
+├── kermit-generate/ # Layer shared by the non-RDF generators (H2O #95, SNAP #96, JOB #97, LSQB, R-MAT)
 ├── kermit/          # CLI binary and top-level integration
 └── python/
     └── kermit-lab/  # Analysis library over the JSON bench reports (not a Cargo member)
@@ -54,7 +54,7 @@ Three crates are leaves with no internal dependencies: `kermit-iters`, `kermit-p
 
 `kermit-rdf` depends on `kermit-bench` alone. Its coupling to the query layer is deliberately textual, not structural: `sparql::translator` emits a Datalog *string* into the generated `benchmark.yml`, and that string is parsed by `kermit-parser` later, in the binary, when the benchmark is actually run. The pipeline also never constructs a relation, so it has no need of `kermit-ds`. (Both crates were declared in its manifest for a period without ever being referenced; the entries were removed.)
 
-`kermit-generate` is the layer that generators which write their relations themselves, rather than partitioning an RDF tool's N-Triples, join: H2O (#95), SNAP (#96), JOB (#97) and R-MAT. Writing relations needs `kermit-ds`'s `ParquetWriter`, which is exactly the dependency `kermit-rdf` must not take, so they get their own crate. It reuses `kermit-rdf`'s cache contract (`Target`, `GeneratorMeta`, `write_meta_json`, `META_SCHEMA_VERSION`) and `kermit-parser` to check each query it emits. Nothing but the binary depends on it.
+`kermit-generate` is the layer that generators which write their relations themselves, rather than partitioning an RDF tool's N-Triples, join: H2O (#95), SNAP (#96), JOB (#97), LSQB and R-MAT. Writing relations needs `kermit-ds`'s `ParquetWriter`, which is exactly the dependency `kermit-rdf` must not take, so they get their own crate. It reuses `kermit-rdf`'s cache contract (`Target`, `GeneratorMeta`, `write_meta_json`, `META_SCHEMA_VERSION`) and `kermit-parser` to check each query it emits. Nothing but the binary depends on it.
 
 ## Core Abstractions
 
@@ -423,7 +423,7 @@ The benchmark crate is a leaf with no internal kermit dependencies. It defines t
 A benchmark is a single `benchmarks/<name>.yml` file (filename stem must equal the `name:` field). The schema is documented in `benchmarks/README.md`. Two flavours:
 
 - **Static** — declares `relations:` (each with a download URL or committed path, optionally pinned by a `sha256` digest) and `queries:` (Datalog strings, optionally with an `expected` result cardinality for `bench run --verify`). See `benchmarks/triangle.yml`.
-- **Generator-driven** — declares a `generator: { kind: watdiv|watdiv-basic|lubm|snap|h2o|job|rmat, ... }` block instead (`scale: N` is required by `watdiv`, `watdiv-basic`, `lubm`, `h2o` and `rmat`; `snap` has none, and `job` takes `template: N` instead). The relations and queries are produced on demand by a `kermit-rdf` pipeline (`watdiv`, `watdiv-basic`, `lubm`) or a `kermit-generate` generator (`snap`, `h2o`, `job`, `rmat`).
+- **Generator-driven** — declares a `generator: { kind: watdiv|watdiv-basic|lubm|snap|h2o|job|lsqb|rmat, ... }` block instead (`scale: N` is required by `watdiv`, `watdiv-basic`, `lubm`, `h2o` and `rmat`, and `lsqb` requires a scale factor (`example`, `0.1` … `300`); `snap` has none, and `job` takes `template: N` instead). The relations and queries are produced on demand by a `kermit-rdf` pipeline (`watdiv`, `watdiv-basic`, `lubm`) or a `kermit-generate` generator (`snap`, `h2o`, `job`, `lsqb`, `rmat`).
 
 The two are mutually exclusive; `BenchmarkDefinition::validate` enforces the XOR plus structural invariants (non-empty name, unique relation/query names, portable filename characters, generator-specific bounds).
 
@@ -467,9 +467,9 @@ User-facing reference docs live at `docs/benchmarks/WATDIV.md` and `docs/benchma
 
 ## Non-RDF Generators (`kermit-generate`)
 
-`kermit-generate` is the layer that non-RDF generator benchmarks share; the generators themselves join it as modules: `h2o` (#95), `snap` (#96), `job` (#97) and `rmat`. A generator implements `Generator`: a `KIND` for `meta.json`, an `Extras` type for its own `meta.json` fields, a `target()` (output directory, benchmark name, tag, spec hash: `kermit-rdf`'s `Target`), and `generate(&mut RelationSink)`, which writes every relation and returns the queries with their `expected` counts.
+`kermit-generate` is the layer that non-RDF generator benchmarks share; the generators themselves join it as modules: `h2o` (#95), `snap` (#96), `job` (#97), `lsqb` and `rmat`. A generator implements `Generator`: a `KIND` for `meta.json`, an `Extras` type for its own `meta.json` fields, a `target()` (output directory, benchmark name, tag, spec hash: `kermit-rdf`'s `Target`), and `generate(&mut RelationSink)`, which writes every relation and returns the queries with their `expected` counts. `RelationSink::open_many` opens several relations at once, for a generator (`lsqb`) that feeds all of them from one streaming pass over a downloaded archive instead of one pass per relation.
 
-- **`RelationSink`** writes `<out_dir>/<name>.parquet` through `kermit_ds::ParquetWriter`, either one-shot (`write(&header, &tuples)`) or streamed (`open(&header)` → `RelationWriter::write_batch` → `finish`), and records each relation's columns, rows and SHA-256. A writer that is dropped unfinished leaves no file and no record. `raw_dir()` gives `<out_dir>/raw/` for downloaded artifacts.
+- **`RelationSink`** writes `<out_dir>/<name>.parquet` through `kermit_ds::ParquetWriter`, either one-shot (`write(&header, &tuples)`), streamed (`open(&header)` → `RelationWriter::write_batch` → `finish`), or streamed over several relations at once (`open_many(&headers)` → `RelationWriters::write_batch(index, …)` → `finish`), and records each relation's columns, rows and SHA-256. A writer that is dropped unfinished leaves no file and no record. `raw_dir()` gives `<out_dir>/raw/` for downloaded artifacts.
 - **`run`** owns the cache contract that `materialize` and discovery rely on. It deletes any old `meta.json`, calls `generate`, checks the extras and that every query parses and names a written relation, writes `benchmark.yml`, and writes `meta.json` last. The last write is the commit marker: a directory without `meta.json` is never a cache hit.
 - **`GeneratedMeta<E>`** is the common `meta.json` (schema version, kind, tag, timestamp, counts, spec hash, per-relation records) with `E` flattened beside it. It implements `kermit-rdf`'s `GeneratorMeta`, so drift detection, `OUTDATED_BEFORE` and `bench list` treat these caches like `kermit-rdf`'s.
 - **`output_dir`** resolves a `bench gen <kind>` output directory (`--output-dir` or the cache root) and reports whether discovery will see it.
@@ -489,7 +489,7 @@ The binary exposes two top-level subcommands:
   - `bench list` — list benchmarks; status distinguishes `cached` / `not cached` for static and `not generated` / `cached` / `stale` for generator-driven.
   - `bench fetch [<NAME>]` — download relation parquets for static benchmarks.
   - `bench clean [<NAME>]` — remove cached benchmark artefacts.
-  - `bench gen { watdiv | watdiv-basic | lubm | snap | h2o | job | rmat }` — imperative on-the-fly generation, bypassing YAML; writes into the same cache layout under a user-supplied `--tag`.
+  - `bench gen { watdiv | watdiv-basic | lubm | snap | h2o | job | lsqb | rmat }` — imperative on-the-fly generation, bypassing YAML; writes into the same cache layout under a user-supplied `--tag`.
 
 Working examples live in `README.md` and `USAGE.md`; the YAML schema and generator-spec details live in `benchmarks/README.md`.
 
@@ -601,6 +601,6 @@ These are summaries. `CLAUDE.md` holds the authoritative step-by-step recipes, i
 
 1. Create `benchmarks/<name>.yml`. The schema is documented in `benchmarks/README.md`.
    - For a static benchmark, declare `relations:` (with download URLs) and `queries:` (Datalog strings).
-   - For a generator-driven benchmark, declare `generator: { kind: watdiv | watdiv-basic | lubm | snap | h2o | job | rmat, ... }` instead.
+   - For a generator-driven benchmark, declare `generator: { kind: watdiv | watdiv-basic | lubm | snap | h2o | job | lsqb | rmat, ... }` instead.
 2. Run `kermit bench list` to verify discovery and validate the YAML.
 3. For static benchmarks, `kermit bench fetch <name>` downloads the relation parquets. For generator-driven benchmarks, `kermit bench run <name>` materialises them on first invocation.

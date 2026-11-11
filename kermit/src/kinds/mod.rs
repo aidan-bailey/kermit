@@ -14,6 +14,7 @@ use kermit_bench::GeneratorSpec;
 
 mod h2o;
 mod job;
+mod lsqb;
 mod lubm;
 mod rmat;
 mod snap;
@@ -22,6 +23,7 @@ mod watdiv;
 pub(crate) use {
     h2o::H2o,
     job::Job,
+    lsqb::{Lsqb, LsqbTools},
     lubm::{Lubm, LubmTools},
     rmat::Rmat,
     snap::Snap,
@@ -197,7 +199,7 @@ mod env_tests {
 #[cfg(test)]
 mod tests {
     use {
-        super::{BenchmarkKind, H2o, Job, Lubm, Rmat, Snap, Watdiv, WatdivBasic},
+        super::{BenchmarkKind, H2o, Job, Lsqb, Lubm, Rmat, Snap, Watdiv, WatdivBasic},
         crate::{materialize::kind_name, Cli},
         clap::{Args, CommandFactory},
         kermit_bench::{BenchmarkDefinition, GeneratorSpec},
@@ -272,6 +274,7 @@ mod tests {
             H2o::KIND,
             Snap::KIND,
             Job::KIND,
+            Lsqb::KIND,
             Lubm::KIND,
             Rmat::KIND,
             Watdiv::KIND,
@@ -344,6 +347,10 @@ mod tests {
         assert_eq!(tool_env::<H2o>(), table(&[]));
         assert_eq!(tool_env::<Snap>(), table(&[]));
         assert_eq!(tool_env::<Job>(), table(&[]));
+        assert_eq!(
+            tool_env::<Lsqb>(),
+            table(&[("lsqb-mirror", "KERMIT_LSQB_MIRROR")])
+        );
         assert_eq!(tool_env::<Rmat>(), table(&[]));
     }
 }

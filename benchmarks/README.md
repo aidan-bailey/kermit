@@ -12,6 +12,7 @@ This directory holds YAML benchmark definitions consumed by the `kermit bench` C
 - `h2o.yml` and `h2o-sorted.yml` are generator-driven H2O db-benchmark joins at N = 1e7 (`kind: h2o`: six relations, three queries with exact `expected` counts; the second writes every relation sorted); see [`docs/benchmarks/H2O.md`](../docs/benchmarks/H2O.md).
 - `rmat-example.yml` is a generator-driven R-MAT synthetic graph (`kind: rmat`: one symmetric `edge` relation at scale 10, SNAP's `triangle` and `clique4` queries with exact `expected` counts); see [`docs/benchmarks/RMAT.md`](../docs/benchmarks/RMAT.md).
 - `job-1.yml` … `job-33.yml` are generator-driven specs for the Join Order Benchmark, one per template (`kind: job`: `job-6` holds queries 6a–6f, each with DuckDB's `COUNT(*)` as its `expected`); see [`docs/benchmarks/JOB.md`](../docs/benchmarks/JOB.md).
+- `lsqb-sf0.1.yml`, `lsqb-sf1.yml`, `lsqb-sf10.yml` and `lsqb-sf100.yml` are generator-driven LSQB benchmarks over the LDBC social network (`kind: lsqb`: 17 relations, queries `q1` to `q4` with LSQB's published counts as `expected`; the SF 100 one runs `q2` to `q4` only, since `q1` has 38.3 billion answers there); see [`docs/benchmarks/LSQB.md`](../docs/benchmarks/LSQB.md).
 
 ## Schema
 
@@ -59,8 +60,8 @@ A `generator:` block replaces `relations` and `queries`. On `bench run <name>`, 
 
 | Field                       | Type               | Required | Description |
 |-----------------------------|--------------------|----------|-------------|
-| `generator.kind`            | `watdiv` \| `watdiv-basic` \| `lubm` \| `snap` \| `h2o` \| `job` \| `rmat` | yes      | Selects the generator: a `kermit-rdf` pipeline, or for `snap`, `h2o`, `job` and `rmat` a `kermit-generate` module. |
-| `generator.scale`           | u32 (≥ 1)          | for `watdiv`, `watdiv-basic`, `lubm`, `h2o` and `rmat` | Scale factor (`watdiv -d <N>` or `lubm-uba -u <N>`); for `h2o`, N, the rows of the fact table, at least 10000000; for `rmat`, log₂ of the vertex count, 1 to 26. `snap` and `job` have no scale: `job`'s data is a fixed IMDb dump and `template` picks the queries. |
+| `generator.kind`            | `watdiv` \| `watdiv-basic` \| `lubm` \| `snap` \| `h2o` \| `job` \| `lsqb` \| `rmat` | yes      | Selects the generator: a `kermit-rdf` pipeline, or for `snap`, `h2o`, `job`, `lsqb` and `rmat` a `kermit-generate` module. |
+| `generator.scale`           | u32 (≥ 1)          | for `watdiv`, `watdiv-basic`, `lubm`, `h2o`, `lsqb` and `rmat` | Scale factor (`watdiv -d <N>` or `lubm-uba -u <N>`); for `h2o`, N, the rows of the fact table, at least 10000000; for `rmat`, log₂ of the vertex count, 1 to 26. `snap` and `job` have no scale: `job`'s data is a fixed IMDb dump and `template` picks the queries. For `lsqb`, an LDBC scale factor, not a u32: a number or a string, one of `example`, `0.1`, `0.3`, `1`, `3`, `10`, `30`, `100`, `300`. |
 
 WatDiv-specific fields (under `generator:` when `kind: watdiv`):
 
@@ -128,6 +129,15 @@ JOB-specific fields (under `generator:` when `kind: job`; there is no `scale`):
 | `generator.template`        | u8 (1–33)   | yes      | The JOB template: `job-<N>` holds every variant of template N (`job-6` = 6a–6f). `BenchmarkDefinition::validate` rejects a template outside 1–33. |
 
 A `job` benchmark needs DuckDB (on `PATH` inside `nix develop`, or at `KERMIT_DUCKDB_BIN`) and, on first use, downloads the 1.26 GB IMDb dump into a raw cache shared by every template, `~/.cache/kermit/imdb/`, which sits outside the `benchmarks/` cache. See [`docs/benchmarks/JOB.md`](../docs/benchmarks/JOB.md).
+
+LSQB-specific fields (under `generator:` when `kind: lsqb`):
+
+| Field                       | Type        | Default                                                     | Description |
+|-----------------------------|-------------|-------------------------------------------------------------|-------------|
+| `generator.scale`           | `example` \| `0.1` \| `0.3` \| `1` \| `3` \| `10` \| `30` \| `100` \| `300` | required      | The LDBC scale factor, written as a number or a string (`scale: 0.1` and `scale: "0.1"` hash alike). Each remote scale factor has a pinned archive URL and SHA-256; `example` is vendored. An unknown value is a parse error that lists the accepted ones. |
+| `generator.queries`         | non-empty list of `q1`, `q2`, `q3`, `q4` | all four                                     | Subset of queries to emit, in that order; no duplicates. Only the relations they read are written. |
+
+An `lsqb` benchmark downloads its archive on first use (4 MB at SF 0.1 to 13 GB at SF 300) and checks it against a pinned digest; the `--lsqb-mirror` flag of `bench gen lsqb` (or `KERMIT_LSQB_MIRROR`, which `bench run` reads too) fetches it from another base URL, with the digest still checked. See [`docs/benchmarks/LSQB.md`](../docs/benchmarks/LSQB.md) for the relations, the queries and the pins.
 
 Structural invariants are checked at load time by `BenchmarkDefinition::validate`.
 

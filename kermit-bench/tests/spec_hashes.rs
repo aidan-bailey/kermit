@@ -20,9 +20,10 @@ use {
 };
 
 /// The `benchmarks/*.yml` files that carry a `generator:` block: 33 JOB
-/// templates, two each of H2O, SNAP, LUBM and WatDiv, `watdiv-basic` and
-/// `rmat-example`.
-const COMMITTED_SPEC_COUNT: usize = 43;
+/// templates, two each of H2O, SNAP, LUBM and WatDiv, `watdiv-basic`, the
+/// four LSQB scale factors (`lsqb-sf0.1`, `lsqb-sf1`, `lsqb-sf10`,
+/// `lsqb-sf100`) and `rmat-example`.
+const COMMITTED_SPEC_COUNT: usize = 47;
 
 /// `(file name, spec_hash)` of every committed generator spec.
 const COMMITTED: &[(&str, &str)] = &[
@@ -167,6 +168,22 @@ const COMMITTED: &[(&str, &str)] = &[
         "85c78494907c572ba9c53f0cf0da9f7d98b57e8b70e547c24c094f7c5b6f3bec",
     ),
     (
+        "lsqb-sf0.1.yml",
+        "2382fd7f444973eaf0f86a210a11296d1aa4537580b3431749d49f8d51d970be",
+    ),
+    (
+        "lsqb-sf1.yml",
+        "8cadfc6d203f115d123e4f4642de3119a5762176e812254005ccc1c894db5f44",
+    ),
+    (
+        "lsqb-sf10.yml",
+        "2ee621128706ed83cde560f95e1edd2ddcbb50e0878a7efebdade5911f2b08bd",
+    ),
+    (
+        "lsqb-sf100.yml",
+        "92cdc971eb46b3bf180eff41c9725079589622188b335f20370535564c038659",
+    ),
+    (
         "lubm-example.yml",
         "7f006bb519b2d0724edcc2c90864d80cddbc6e186c32905989d0fada3b2e584f",
     ),
@@ -227,6 +244,10 @@ const OMITTED_DEFAULTS: &[(&str, &str)] = &[
         "149660bf90c0f7c94cfd7222113541d13d53534ef173a22dff7fce1a4abfa737",
     ),
     (
+        "lsqb",
+        "8cadfc6d203f115d123e4f4642de3119a5762176e812254005ccc1c894db5f44",
+    ),
+    (
         "rmat",
         "29cf0f55544233806d7123ef949578de23a09a388a26bbe46ec325f58ee8f582",
     ),
@@ -253,6 +274,10 @@ const FULLY_POPULATED_HASHES: &[(&str, &str)] = &[
     (
         "h2o",
         "9157d32787a65b2b7eac369448d245147c41bd11cc7df8f5b7643d8f55f03dd1",
+    ),
+    (
+        "lsqb",
+        "0433388c8e6de99405348e51119b5dc33314729a1c4876a54ec95424f19af65f",
     ),
     (
         "rmat",
@@ -312,6 +337,12 @@ const KIND_FORMS: &[KindForms] = &[
         changed: None,
     },
     KindForms {
+        kind: "lsqb",
+        omitted: "kind: lsqb\nscale: 1\n",
+        written: "kind: lsqb\nscale: 1\n",
+        changed: None,
+    },
+    KindForms {
         kind: "rmat",
         omitted: "kind: rmat\nscale: 10\n",
         written: "kind: rmat\nscale: 10\nedge_factor: 16\na: 0.57\nb: 0.19\nc: 0.19\nseed: 1\n\
@@ -348,6 +379,10 @@ const FULLY_POPULATED: &[(&str, &str)] = &[
     (
         "h2o",
         "kind: h2o\nscale: 10000001\nseed: 109\norder: sorted\n",
+    ),
+    (
+        "lsqb",
+        "kind: lsqb\nscale: 0.1\nqueries: [q4, q2]\n",
     ),
     (
         "rmat",
