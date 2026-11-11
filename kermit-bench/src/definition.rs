@@ -683,6 +683,91 @@ impl H2oOrder {
     }
 }
 
+/// How far a decimal may sit from a whole number of parts per million and
+/// still name it: the rounding error of the `f64` a decimal is read through,
+/// not a fraction of a millionth.
+const WHOLE_PPM_TOLERANCE: f64 = 1e-6;
+
+/// A probability in `[0, 1]`, held as a whole number of parts per million.
+///
+/// Spec types derive `Eq` and are hashed through their YAML, so a probability
+/// cannot be an `f64` field; and the generator draws integers and compares
+/// them with integer thresholds, so it has no floating point at all. The YAML
+/// and the command line still write a decimal (`a: 0.57`, `--a 0.57`).
+/// Reading accepts a decimal only if it is finite, in `[0, 1]` and a whole
+/// number of millionths (`0.1234567` is refused, not rounded); writing is the
+/// `f64` `ppm / 1e6`, which `serde_yaml` prints in its shortest form (`0.57`),
+/// so the spec hash text is stable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Probability(u32);
+
+impl Probability {
+    /// Parts per million in one: the scale of a `Probability`.
+    pub const PPM_PER_ONE: u32 = 1_000_000;
+
+    /// The probability of `ppm` parts per million, or `None` above one.
+    pub const fn from_ppm(ppm: u32) -> Option<Self> {
+        if ppm <= Self::PPM_PER_ONE {
+            Some(Self(ppm))
+        } else {
+            None
+        }
+    }
+
+    /// The probability in parts per million, at most
+    /// [`Probability::PPM_PER_ONE`].
+    pub const fn ppm(self) -> u32 { self.0 }
+
+    /// The probability a decimal names; the one rule `FromStr` and
+    /// `Deserialize` share.
+    fn from_f64(x: f64) -> Result<Self, String> {
+        if !x.is_finite() {
+            return Err(format!("probability {x} is not a number"));
+        }
+        if !(0.0..=1.0).contains(&x) {
+            return Err(format!("probability {x} is outside [0, 1]"));
+        }
+        let ppm = x * f64::from(Self::PPM_PER_ONE);
+        let whole = ppm.round();
+        if (ppm - whole).abs() > WHOLE_PPM_TOLERANCE {
+            return Err(format!(
+                "probability {x} is not a whole number of millionths"
+            ));
+        }
+        Ok(Self(whole as u32))
+    }
+}
+
+impl std::str::FromStr for Probability {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        match text.parse::<f64>() {
+            | Ok(x) if x.is_finite() => Self::from_f64(x),
+            | _ => Err(format!("probability {text:?} is not a number")),
+        }
+    }
+}
+
+impl std::fmt::Display for Probability {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", f64::from(self.0) / f64::from(Self::PPM_PER_ONE))
+    }
+}
+
+impl serde::Serialize for Probability {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_f64(f64::from(self.0) / f64::from(Self::PPM_PER_ONE))
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Probability {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let x = <f64 as serde::Deserialize>::deserialize(deserializer)?;
+        Self::from_f64(x).map_err(serde::de::Error::custom)
+    }
+}
+
 /// WatDiv stress-template parameters. Field defaults match the `bench gen
 /// watdiv` CLI defaults.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -2517,6 +2602,122 @@ generator:
         for spec in [job, basic, h2o, lubm, watdiv, snap] {
             let yaml = serde_yaml::to_string(&spec).unwrap();
             assert_eq!(serde_yaml::from_str::<GeneratorSpec>(&yaml).unwrap(), spec);
+        }
+    }
+
+    /// A `Probability` from parts per million, which the tests spell often.
+    fn ppm(ppm: u32) -> Probability { Probability::from_ppm(ppm).expect("within one million") }
+
+    #[test]
+    fn probability_parses_and_prints_in_millionths() {
+        for (text, expected) in [
+            ("0", 0),
+            ("0.57", 570_000),
+            ("0.19", 190_000),
+            ("1", 1_000_000),
+            ("0.000001", 1),
+            (".5", 500_000),
+            ("1e-3", 1_000),
+        ] {
+            assert_eq!(
+                text.parse::<Probability>().unwrap().ppm(),
+                expected,
+                "{text}"
+            );
+        }
+        for (value, text) in [
+            (0, "0"),
+            (1, "0.000001"),
+            (190_000, "0.19"),
+            (570_000, "0.57"),
+            (123_456, "0.123456"),
+            (1_000_000, "1"),
+        ] {
+            assert_eq!(ppm(value).to_string(), text);
+        }
+        // Printing then parsing returns the same probability.
+        for value in (0..1_000_000).step_by(997).chain([1_000_000]) {
+            let p = ppm(value);
+            assert_eq!(p.to_string().parse::<Probability>().unwrap(), p, "{p}");
+        }
+        assert_eq!(Probability::PPM_PER_ONE, 1_000_000);
+        assert_eq!(
+            Probability::from_ppm(Probability::PPM_PER_ONE),
+            Some(ppm(1_000_000))
+        );
+        assert_eq!(Probability::from_ppm(Probability::PPM_PER_ONE + 1), None);
+        assert!(ppm(1) < ppm(2));
+    }
+
+    #[test]
+    fn probability_rejects_what_it_cannot_hold() {
+        for text in ["", "abc", "0.5x", "nan", "inf", "-inf"] {
+            assert_eq!(
+                text.parse::<Probability>().unwrap_err(),
+                format!("probability {text:?} is not a number")
+            );
+        }
+        for text in ["1.5", "-0.1", "1.000001", "2"] {
+            assert_eq!(
+                text.parse::<Probability>().unwrap_err(),
+                format!("probability {text} is outside [0, 1]")
+            );
+        }
+        // Eight digits are not a whole number of millionths, and neither is
+        // half a millionth.
+        for text in ["0.1234567", "0.0000005", "0.570000002"] {
+            assert_eq!(
+                text.parse::<Probability>().unwrap_err(),
+                format!("probability {text} is not a whole number of millionths")
+            );
+        }
+        // A decimal within a millionth of a ppm of a whole ppm is that ppm: a
+        // float's own rounding error is not a fraction of one.
+        assert_eq!("0.5700000000001".parse::<Probability>(), Ok(ppm(570_000)));
+    }
+
+    #[test]
+    fn probability_round_trips_through_yaml() {
+        // `serde_yaml` prints the `f64` in its shortest form.
+        assert_eq!(serde_yaml::to_string(&ppm(570_000)).unwrap(), "0.57\n");
+        assert_eq!(
+            serde_yaml::from_str::<Probability>("0.57").unwrap(),
+            ppm(570_000)
+        );
+        // A YAML integer is a probability too.
+        assert_eq!(
+            serde_yaml::from_str::<Probability>("1").unwrap(),
+            ppm(1_000_000)
+        );
+        assert_eq!(serde_yaml::from_str::<Probability>("0").unwrap(), ppm(0));
+        for value in (0..1_000_000).step_by(997).chain([1, 1_000_000]) {
+            let p = ppm(value);
+            let yaml = serde_yaml::to_string(&p).unwrap();
+            assert_eq!(
+                serde_yaml::from_str::<Probability>(&yaml).unwrap(),
+                p,
+                "{yaml}"
+            );
+        }
+        // The same checks as the command line's, with serde's wrapping.
+        let outside = serde_yaml::from_str::<Probability>("1.5").unwrap_err();
+        assert!(outside.to_string().contains("outside [0, 1]"), "{outside}");
+        let fraction = serde_yaml::from_str::<Probability>("0.1234567").unwrap_err();
+        assert!(
+            fraction.to_string().contains("whole number of millionths"),
+            "{fraction}"
+        );
+        for bad in ["'0.5'", "[0.5]", "abc"] {
+            assert!(serde_yaml::from_str::<Probability>(bad).is_err(), "{bad}");
+        }
+        // A non-finite YAML number is refused with the same words as the
+        // command line's.
+        for bad in [".nan", ".inf", "-.inf"] {
+            let error = serde_yaml::from_str::<Probability>(bad).unwrap_err();
+            assert!(
+                error.to_string().contains("is not a number"),
+                "{bad}: {error}"
+            );
         }
     }
 
