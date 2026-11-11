@@ -415,8 +415,14 @@ fn an_out_of_range_scale_or_edge_factor_is_a_usage_error() {
         return;
     }
     let cases: [(&[&str], &str); 4] = [
-        (&["--scale", "27", "--tag", "t"], "--scale"),
-        (&["--scale", "0", "--tag", "t"], "--scale"),
+        (
+            &["--scale", "27", "--tag", "t"],
+            "invalid value '27' for '--scale",
+        ),
+        (
+            &["--scale", "0", "--tag", "t"],
+            "invalid value '0' for '--scale",
+        ),
         (&["--tag", "t"], "--scale"),
         (
             &["--scale", "8", "--edge-factor", "0", "--tag", "t"],
