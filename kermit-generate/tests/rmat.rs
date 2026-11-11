@@ -288,3 +288,165 @@ fn run_leaves_the_edge_relation_and_meta() {
         assert_eq!(&read.extras, extras, "{context}");
     }
 }
+
+/// The four counts of a symmetric, loop-free graph on `n` vertices, from its
+/// dense adjacency matrix, as `(query name, count)`. It shares no code with
+/// `graph::expected_counts`.
+fn dense_counts(edges: &Tuples, n: usize) -> [(&'static str, u64); 4] {
+    let mut a = vec![0u64; n * n];
+    for row in edges.rows() {
+        a[row[0] * n + row[1]] = 1;
+    }
+    // a2 = A·A.
+    let mut a2 = vec![0u64; n * n];
+    for i in 0..n {
+        for k in 0..n {
+            let aik = a[i * n + k];
+            if aik == 0 {
+                continue;
+            }
+            for j in 0..n {
+                a2[i * n + j] += aik * a[k * n + j];
+            }
+        }
+    }
+    let degree: Vec<u64> = (0..n).map(|i| a[i * n..(i + 1) * n].iter().sum()).collect();
+    let (mut path3, mut triangle, mut cycle4) = (0u64, 0u64, 0u64);
+    for i in 0..n {
+        for j in 0..n {
+            // 1ᵀA³1 = Σ (A²)_ij · (A·1)_j; tr(A³) = Σ (A²)_ij · A_ji;
+            // tr(A⁴) = Σ (A²)_ij · (A²)_ji.
+            path3 += a2[i * n + j] * degree[j];
+            triangle += a2[i * n + j] * a[j * n + i];
+            cycle4 += a2[i * n + j] * a2[j * n + i];
+        }
+    }
+    // Four mutually adjacent vertices p < q < r < s, each counted once; each
+    // is 24 assignments of the query's four variables.
+    let adjacent = |u: usize, v: usize| a[u * n + v] == 1;
+    let mut cliques = 0u64;
+    for p in 0..n {
+        for q in p + 1..n {
+            if !adjacent(p, q) {
+                continue;
+            }
+            for r in q + 1..n {
+                if !(adjacent(p, r) && adjacent(q, r)) {
+                    continue;
+                }
+                for s in r + 1..n {
+                    if adjacent(p, s) && adjacent(q, s) && adjacent(r, s) {
+                        cliques += 1;
+                    }
+                }
+            }
+        }
+    }
+    [
+        ("path3", path3),
+        ("triangle", triangle),
+        ("cycle4", cycle4),
+        ("clique4", 24 * cliques),
+    ]
+}
+
+#[test]
+fn the_reference_plan_counts_match_a_dense_matrix_count() {
+    let mut cliques_seen = 0;
+    for skew in SKEWS {
+        for order in RmatOrder::ALL {
+            let out = generate(skew, SEED, order, None);
+            for (query, count) in dense_counts(&out.edges, VERTICES) {
+                assert_eq!(out.expected(query), count, "{query} {} {order:?}", skew.0);
+                // Each count is nonzero, or the equality above is trivial.
+                if query == "clique4" {
+                    cliques_seen += count;
+                } else {
+                    assert!(count > 0, "{query} {} {order:?}: nothing is counted", skew.0);
+                }
+            }
+        }
+    }
+    assert!(cliques_seen > 0, "no skew has a 4-clique, so clique4 is never exercised");
+}
+
+#[test]
+fn the_same_spec_reproduces_and_another_seed_differs() {
+    for order in RmatOrder::ALL {
+        let first = generate(GRAPH500, SEED, order, None);
+        let second = generate(GRAPH500, SEED, order, None);
+        assert_eq!(first.edges, second.edges, "{order:?}");
+        // The files are byte-identical too: the records hold their hashes.
+        assert_eq!(first.meta.relations, second.meta.relations, "{order:?}");
+        assert_eq!(first.meta.extras, second.meta.extras, "{order:?}");
+
+        let other = generate(GRAPH500, SEED + 1, order, None);
+        assert_eq!(other.meta.extras.seed, 2, "{order:?}");
+        assert_ne!(other.edges, first.edges, "{order:?}");
+    }
+}
+
+#[test]
+fn sorted_rows_are_the_shuffled_rows_sorted() {
+    for skew in SKEWS {
+        let shuffled = generate(skew, SEED, RmatOrder::Shuffled, None);
+        let sorted = generate(skew, SEED, RmatOrder::Sorted, None);
+        let mut expected = shuffled.edges.clone();
+        expected.sort();
+        assert_eq!(sorted.edges, expected, "{}", skew.0);
+        assert!(sorted.edges.rows().is_sorted(), "{}: not sorted", skew.0);
+        // The shuffle moved the rows, so the comparison above is between two
+        // different orders.
+        assert_ne!(sorted.edges, shuffled.edges, "{}", skew.0);
+        // `order` changes row order and nothing else: the draw, the degrees
+        // and every count are the same.
+        let record = |out: &Output| {
+            let e = &out.meta.extras;
+            (e.draws, e.self_loops, e.duplicates, e.rounds, e.vertices_with_edges, e.max_degree)
+        };
+        assert_eq!(record(&sorted), record(&shuffled), "{}", skew.0);
+        for query in SnapQuery::ALL {
+            let name = query.name();
+            assert_eq!(sorted.expected(name), shuffled.expected(name), "{name} {}", skew.0);
+        }
+    }
+}
+
+#[test]
+fn skew_changes_the_graph_but_not_its_size() {
+    let graphs: Vec<Output> = SKEWS
+        .into_iter()
+        .map(|skew| generate(skew, SEED, RmatOrder::Sorted, None))
+        .collect();
+    for (skew, out) in SKEWS.iter().zip(&graphs) {
+        assert_eq!(out.edges.len(), 2 * EDGES, "{}", skew.0);
+    }
+    assert_ne!(graphs[0].edges, graphs[1].edges);
+    assert_ne!(graphs[1].edges, graphs[2].edges);
+    // A skewed graph has a hub the uniform one lacks (m = 1,024 over 256
+    // vertices gives uniform an average degree of 8).
+    assert!(
+        graphs[2].meta.extras.max_degree > graphs[0].meta.extras.max_degree,
+        "graph500's largest degree {} is not above uniform's {}",
+        graphs[2].meta.extras.max_degree,
+        graphs[0].meta.extras.max_degree
+    );
+}
+
+#[test]
+fn a_query_subset_keeps_its_order_and_its_counts() {
+    let all = generate(GRAPH500, SEED, RmatOrder::Shuffled, None);
+    let subset = generate(
+        GRAPH500,
+        SEED,
+        RmatOrder::Shuffled,
+        Some(&[SnapQuery::Clique4, SnapQuery::Triangle]),
+    );
+    assert_eq!(subset.query_names(), ["clique4", "triangle"]);
+    assert_eq!(subset.meta.query_count, 2);
+    for name in ["clique4", "triangle"] {
+        assert_eq!(subset.expected(name), all.expected(name), "{name}");
+    }
+    // The subset changes the queries, not the graph.
+    assert_eq!(subset.edges, all.edges);
+}
