@@ -577,6 +577,39 @@ bytes per column per row; see [`docs/benchmarks/H2O.md`](docs/benchmarks/H2O.md)
 committed `h2o` and `h2o-sorted` (N = 1e7) need no `bench gen`:
 `kermit bench run h2o -i all -a all --verify` generates on first use.
 
+### Generate an R-MAT benchmark (`bench gen rmat`)
+
+Generates a synthetic R-MAT graph (Chakrabarti, Zhan and Faloutsos, SDM 2004): one
+symmetric `edge` relation of 2^`scale` vertices, with SNAP's four queries (`triangle`,
+`path3`, `cycle4`, `clique4`), each with an exact `expected` count. Skew and size are
+parameters. Nothing is downloaded and no external tool runs: a seeded generator in the
+repo draws the graph. Output lands at `~/.cache/kermit/benchmarks/rmat-<scale>-<tag>/`, so
+subsequent `bench run` invocations pick it up, and the command prints
+`[gen rmat] wrote <dir> (relations=1, queries=N)` on stderr.
+
+```sh
+kermit bench gen rmat --scale 16 --tag dev
+# → ~/.cache/kermit/benchmarks/rmat-16-dev/
+kermit bench run rmat-16-dev -i all -a all --verify
+```
+
+`--scale N` (log₂ of the vertex count, 1 to 26) and `--tag` are required; a `--scale`
+outside the range is a usage error. Tunables (optional): `--edge-factor F` (default 16:
+m = F × 2^scale distinct undirected edges, so 2m rows), `--a`, `--b` and `--c` (the quadrant
+probabilities, default 0.57, 0.19 and 0.19, Graph500's skew; `d` is 1 − a − b − c, each of
+the four must be at least 0.000001, and each flag takes a whole number of millionths),
+`--seed S` (default 1), `--order shuffled|sorted` (default `shuffled`), `--queries
+triangle,clique4` for a subset (default all four) and `--output-dir <PATH>` to write
+outside the default cache (generated benchmarks placed there are NOT auto-discovered by
+`bench list/fetch/run`). Only `scale` is in the name: everything else is recorded in
+`meta.json`, so two generations that differ only in skew, seed or order need different tags.
+
+The queries count walks, and `path3` and `cycle4` can have far more answers than
+`triangle` and `clique4` on a skewed graph; generation at scale 24 peaks near 17 GB; see
+[`docs/benchmarks/RMAT.md`](docs/benchmarks/RMAT.md). The committed `rmat-example` (scale
+10, Graph500 skew, `triangle` and `clique4`) needs no `bench gen`:
+`kermit bench run rmat-example -i all -a all --verify` generates on first use.
+
 ## JSON reports
 
 The default report path is `bench-runs/<kind>-<unix-millis>.json` resolved
