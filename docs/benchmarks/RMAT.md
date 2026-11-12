@@ -529,14 +529,23 @@ Graph500's `clique4` has two grid scales. Its single runs (131 s ColumnTrie, 188
 | `rmat-graph500-s14` | 524,288 | `triangle`, `clique4` |
 | `rmat-graph500-s16` | 2,097,152 | `triangle` |
 
-**The binary hash join in the sweep.** Time the HashIndex cell under Criterion only where its
-single run in the ladder took at most 60 s: every query of `rmat-uniform-s12`, `triangle`,
-`path3` and `clique4` of `rmat-mild-s12`, and `triangle` of `rmat-uniform-s16`,
-`rmat-graph500-s12` and `rmat-graph500-s14`. Elsewhere its single-run time from the ladder
-(or "> 300 s") is the data point, which kermit-lab keeps apart as `estimator = single`.
-Criterion's ten samples at 4–5 minutes a run would cost close to an hour per query and
-measure a gap that one run already shows to be 5–40×. The YAMLs do not encode this; the
-sweep's cell selection does.
+**Timing in the sweep.** The grid runs under the sweep harness's own rule, as every workload
+does (the user, 2026-11-12; the harness is the pilot's, in `kermit-bench-runs/`). The harness
+screens every query on every cell with `bench probe` first. A query whose single-run build
+and count take at most 10 s on every worst-case-optimal cell is timed under Criterion; one
+that is verified but slower is timed by verified single runs (`bench probe`, which
+kermit-lab keeps apart as `estimator = single`), and one that times out is excluded. The
+binary hash join's queries are drawn from those sets by the same 10 s test, so it never
+changes them, and a query it cannot finish is a finding, not a gap. By the ladder's
+dev-host times, Criterion gets every query of `rmat-uniform-s12`, `triangle` and `clique4` of
+`rmat-mild-s12`, and `triangle` of `rmat-graph500-s12`, `rmat-uniform-s16`, `rmat-mild-s16`
+and `rmat-graph500-s14` (10 of the 22); the other 12 are single runs (the node's slower cores
+may move a borderline one, such as `triangle` of `rmat-graph500-s12`, there too).
+R-MAT's screening watchdog is 900 s instead of the harness's 300 s, so that `clique4` of
+`rmat-graph500-s14` (131–209 s per cell here) survives the benchmark node's slower cores; a
+timeout on one cell would drop the query from every cell. An earlier version of this section
+proposed a 60 s Criterion limit for the binary hash join alone, written before the harness's
+rule was checked; the harness's rule replaces it. The YAMLs encode none of this.
 
 ## Vendored generator
 
@@ -613,9 +622,12 @@ No test needs an external tool, so none skips.
 
 ## Future work
 
-- **Scale 24.** Not measured: its generation needs about 15 GiB, and under Graph500 about
-  13 hours. At scale 22 every cell already takes minutes on `triangle`, so it would be a
-  build and space point on the benchmark node at most.
+- **Scale 24.** Not measured here: its generation needs about 15 GiB, and under Graph500
+  about 13 hours. At scale 22 every cell already takes minutes on `triangle`, so it is a
+  build and space point, planned for the benchmark node's pilot (the user, 2026-11-12):
+  uniform and mild, with Graph500 last and optional, generated with `triangle` but probed
+  on one scan, `Q(X, Y) :- edge(X, Y)`, which builds the same single `edge` index and whose
+  count, 536,870,912 rows, is exact.
 - **Noise (D1).** A noise field could be added without moving any spec hash, if it is
   serialised only when non-default.
 - **A parallel generator.** Its output would have to stay byte-identical to the serial one.
