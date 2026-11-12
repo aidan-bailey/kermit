@@ -95,8 +95,12 @@ list of all four are different specs with different hashes. An unknown `order` o
 name is a parse error that lists the valid names.
 
 Editing the YAML and re-running errors with `SpecDrift`; pass `--force` to opt into
-regenerating. See `benchmarks/README.md` for the full schema. `bench run --all` includes
-`rmat-example` (scale 10, so it is cheap).
+regenerating. See `benchmarks/README.md` for the full schema.
+
+Nine more YAMLs make up the thesis grid, `rmat-<skew>-s<scale>.yml`, each with the
+queries its measured costs allow; see [The committed grid](#the-committed-grid).
+`bench run --all` includes all ten: `rmat-example` runs in moments, while the scale-20 points
+take a minute or more to generate and minutes per run on some cells.
 
 ### Validation
 
@@ -324,6 +328,31 @@ loop over adjacent vertices, in code that shares nothing with the oracle.
 `bench run rmat-example -i all -a all --verify` then runs each query once and aborts on a
 mismatch.
 
+### Validation against NetworKit
+
+Run once on 2026-11-12, at scale 16 and edge factor 16 under the three skews, against
+NetworKit 11.3's `RmatGenerator(scale, edgeFactor, a, b, c, d)` in a scratch `uv`
+environment, single-threaded and seeded with `setSeed(seed, False)`. NetworKit 11.3 has no
+`discardSelfLoops` argument: its unweighted generator already discards self-loops and draws
+until m distinct undirected edges, kermit's convention (D2). It does not permute vertices,
+which leaves the degree distribution unchanged. kermit's degrees are the row counts of the
+`edge` relation's first column over all 2^16 vertices, isolated ones included.
+
+First, kermit's ladder caches (seed 1) against NetworKit seeds 1 to 3: the edge count is
+exactly 1,048,576 on both sides, and the degree quantiles agree to within 3 at every
+percentile (50, 90, 99 and 99.9 %) under every skew. Then 20 seeds of each generator:
+
+| skew | isolated vertices, kermit / NetworKit (mean ± sd) | p | max degree, kermit / NetworKit | p | KS to NetworKit's pooled degrees, kermit / NetworKit (leave-one-out) | p |
+|---|---|---|---|---|---|---|
+| uniform | 0 / 0 | – | 59.1 ± 1.9 / 59.3 ± 1.8 | 0.65 | 0.0019 / 0.0023 | 0.03 |
+| mild | 2,904 ± 46 / 2,885 ± 33 | 0.22 | 3,076 ± 58 / 3,066 ± 44 | 0.65 | 0.0019 / 0.0017 | 0.12 |
+| Graph500 | 17,463 ± 42 / 17,452 ± 64 | 0.80 | 10,635 ± 48 / 10,622 ± 56 | 0.39 | 0.0017 / 0.0016 | 0.90 |
+
+p is a two-sided Mann–Whitney U test over the 20 seeds. No difference is significant after
+a Bonferroni correction for the eight tests (p < 0.006): the two generators draw the same
+degree distribution. The one p below 0.05 (uniform's KS) has kermit *closer* to NetworKit's
+pool than NetworKit's own seeds are.
+
 ## Determinism
 
 The output is a pure function of `(scale, edge_factor, a, b, c, seed, order)`: the same spec
@@ -354,14 +383,15 @@ values), so the benchmark node's 15 MiB L3 falls near scale 15:
 | 20 | 33,554,432 | 512 MiB |
 | 24 | 536,870,912 | 8 GiB |
 
-The proposed grid points 16, 20 and 24 therefore all sit above L3; see
-[Measurement ladder and NetworKit validation](#measurement-ladder-and-networkit-validation)
-for how the committed grid is chosen.
+Of the committed grid, scale 12 fits in L3, 14 sits near it, and 16 and 20 are well above
+it; see [The measurement ladder](#the-measurement-ladder) for the measured costs and
+[The committed grid](#the-committed-grid) for what was chosen from them.
 
 | Quantity | Cost | Notes |
 |----------|------|-------|
 | Draw time | m × scale bounded draws | 6.4 billion at scale 24, single-threaded (a parallel generator would have to stay byte-identical, so there is none), plus the redraws |
-| Generation memory | about 14–15 GiB peak at scale 24 (m = 268M) | The peak is the oracle phase: the rows 8 GiB, the CSR about 6 GiB and the oriented graph; `generate` has dropped the sorted keys (2 GiB) and the permutation (128 MiB) by then, so they are never alive with it. An estimate from the sizes, to be replaced by the measured peak RSS |
+| Generation time | 1.1 s (uniform) to 9.7 s (Graph500) at scale 16; 102 s to 81 min at scale 22 | At one scale every skew draws about the same number of edges; the spread is the `expected` counts, whose cost grows with skew, about 9× per two scales under Graph500, so Graph500 at scale 24 would take about 13 hours |
+| Generation memory | 3.67 GiB peak at scale 22 under every skew, so about 14.7 GiB at scale 24 (m = 268M) | Measured (the ladder below); the scale-24 figure scales it by 4 and agrees with the estimate from the sizes. The peak is the oracle phase: the rows, the CSR and the oriented graph; `generate` has dropped the sorted keys and the permutation by then |
 | Row count | at most 4,294,967,295 | A relation's rows are addressed by a 4-byte `RowId`; `validate` refuses a spec above it |
 | Result sizes | grow with skew and scale | The joins stream every answer to a counter, but timing them still enumerates every row; `path3` and `cycle4` can be far larger than `triangle` and `clique4` |
 
@@ -369,7 +399,144 @@ for how the committed grid is chosen.
   counts.
 - **Use `queries`** to keep `triangle` and `clique4` where `path3` and `cycle4` have
   intractable answer counts.
-- **`bench run --all` includes `rmat-example`**, which is scale 10 and runs in moments.
+- **`bench run --all` includes the whole grid**, whose scale-20 points generate for a
+  minute or more and then run for minutes on the slower cells.
+
+### The measurement ladder
+
+Measured on 2026-11-12 at 779e4833 on the development host (16 cores, 30 GiB, shared), one
+`loom job` per scale. Edge factor 16 and seed 1 throughout; the three skews are uniform
+(0.25 / 0.25 / 0.25), mild (0.45 / 0.22 / 0.22) and Graph500 (0.57 / 0.19 / 0.19). Each point
+ran `bench gen rmat` under a scratch cache, then `bench probe` per query and cell with a
+300-second limit. A cell that timed out was skipped at the larger scales of that skew and
+query (`·`). Every probe that finished verified its count against `expected`. Scale 24 was
+not run: its generation alone needs about 15 GiB.
+
+| scale | skew | generation | peak RSS | disk | redraw rounds | duplicates | vertices with edges | max degree | triangle | path3 | cycle4 | clique4 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 10 | uniform | 0.5 s | 75 MiB | 0.1 MB | 4 | 283 | 1,024 | 52 | 3.22e+04 | 3.57e+07 | 3.18e+06 | 792 |
+| 10 | mild | 0.5 s | 79 MiB | 0.1 MB | 6 | 2,072 | 1,012 | 385 | 3.77e+05 | 1.85e+08 | 3.19e+07 | 3.27e+06 |
+| 10 | graph500 | 0.5 s | 79 MiB | 0.1 MB | 18 | 12,756 | 941 | 591 | 1.11e+06 | 4.17e+08 | 1.27e+08 | 3.8e+07 |
+| 12 | uniform | 0.5 s | 74 MiB | 0.5 MB | 3 | 270 | 4,096 | 53 | 3.26e+04 | 1.43e+08 | 9.57e+06 | 72 |
+| 12 | mild | 0.6 s | 79 MiB | 0.5 MB | 5 | 3,260 | 4,030 | 837 | 9.88e+05 | 1.39e+09 | 1.25e+08 | 5.65e+06 |
+| 12 | graph500 | 0.7 s | 76 MiB | 0.5 MB | 16 | 28,818 | 3,539 | 1,576 | 5.37e+06 | 4.99e+09 | 1.04e+09 | 2.45e+08 |
+| 14 | uniform | 0.6 s | 79 MiB | 2.1 MB | 3 | 247 | 16,384 | 59 | 3.33e+04 | 5.71e+08 | 3.51e+07 | 0 |
+| 14 | mild | 0.8 s | 80 MiB | 2.1 MB | 4 | 5,157 | 15,882 | 1,660 | 2.32e+06 | 9.72e+09 | 4.51e+08 | 7.92e+06 |
+| 14 | graph500 | 1.6 s | 75 MiB | 2.0 MB | 11 | 69,469 | 13,093 | 4,161 | 2.59e+07 | 5.92e+10 | 8.42e+09 | 1.59e+09 |
+| 16 | uniform | 1.1 s | 115 MiB | 10.5 MB | 2 | 273 | 65,536 | 62 | 3.37e+04 | 2.29e+09 | 1.37e+08 | 0 |
+| 16 | mild | 2.6 s | 119 MiB | 10.2 MB | 4 | 8,179 | 62,542 | 3,139 | 5.1e+06 | 6.48e+10 | 1.62e+09 | 9.6e+06 |
+| 16 | graph500 | 9.7 s | 129 MiB | 9.5 MB | 10 | 175,825 | 48,101 | 10,643 | 1.27e+08 | 7.03e+11 | 6.93e+10 | 1.08e+10 |
+| 18 | uniform | 4.5 s | 260 MiB | 133.8 MB | 2 | 257 | 262,144 | 64 | 3.22e+04 | 9.14e+09 | 5.46e+08 | 0 |
+| 18 | mild | 12.8 s | 256 MiB | 105.4 MB | 4 | 12,799 | 246,450 | 5,874 | 1.07e+07 | 4.19e+11 | 6.15e+09 | 1.03e+07 |
+| 18 | graph500 | 1.2 min | 286 MiB | 47.7 MB | 9 | 455,808 | 177,370 | 27,038 | 6.11e+08 | 8.26e+12 | 5.63e+11 | 7.35e+10 |
+| 20 | uniform | 19.8 s | 946 MiB | 551.1 MB | 2 | 253 | 1,048,576 | 64 | 3.22e+04 | 3.65e+10 | 2.18e+09 | 0 |
+| 20 | mild | 1.1 min | 944 MiB | 529.8 MB | 3 | 20,284 | 968,911 | 10,623 | 2.21e+07 | 2.68e+12 | 2.52e+10 | 1.02e+07 |
+| 20 | graph500 | 8.7 min | 972 MiB | 427.2 MB | 8 | 1,201,374 | 655,906 | 67,567 | 2.94e+09 | 9.64e+13 | 4.55e+12 | 5.05e+11 |
+| 22 | uniform | 1.7 min | 3.58 GiB | 2.21 GB | 2 | 250 | 4,194,304 | 65 | 3.3e+04 | 1.46e+11 | 8.72e+09 | 0 |
+| 22 | mild | 7.7 min | 3.59 GiB | 2.19 GB | 3 | 32,011 | 3,801,120 | 19,297 | 4.41e+07 | 1.69e+13 | 1.11e+11 | 9.46e+06 |
+| 22 | graph500 | 81.3 min | 3.58 GiB | 2.04 GB | 7 | 3,185,310 | 2,421,676 | 168,612 | 1.4e+10 | 1.11e+15 | 3.63e+13 | 3.45e+12 |
+
+`triangle`, build + iteration in seconds (TreeTrie / ColumnTrie / HashTrie / HashIndex):
+
+| scale | uniform | mild | graph500 |
+|---|---|---|---|
+| 10 | 0.02 / 0.01 / 0.03 / 0.04 | 0.03 / 0.02 / 0.05 / 0.09 | 0.05 / 0.04 / 0.07 / 0.15 |
+| 12 | 0.07 / 0.05 / 0.10 / 0.17 | 0.15 / 0.10 / 0.24 / 0.81 | 0.30 / 0.21 / 0.40 / 1.62 |
+| 14 | 0.33 / 0.21 / 0.45 / 1.76 | 0.69 / 0.44 / 1.11 / 5.68 | 1.73 / 1.19 / 3.86 / 39.86 |
+| 16 | 1.48 / 0.91 / 2.02 / 10.52 | 3.49 / 2.08 / 5.66 / 62.38 | 11.23 / 6.93 / 26.20 / 297.38 |
+| 18 | 8.80 / 4.82 / 8.90 / 55.73 | 22.72 / 11.43 / 26.74 / > 300 | 92.65 / 55.51 / 153.20 / > 300 |
+| 20 | 53.19 / 29.44 / 38.84 / 235.70 | 109.38 / 62.89 / 119.93 / · | > 300 / 289.28 / > 300 / · |
+| 22 | 253.53 / 140.40 / 152.17 / > 300 | > 300 / > 300 / > 300 / · | · / > 300 / · / · |
+
+`path3`, build + iteration in seconds (TreeTrie / ColumnTrie / HashTrie / HashIndex):
+
+| scale | uniform | mild | graph500 |
+|---|---|---|---|
+| 10 | 0.47 / 0.38 / 0.88 / 0.23 | 2.29 / 1.86 / 4.52 / 1.13 | 5.09 / 4.41 / 10.14 / 2.57 |
+| 12 | 1.89 / 1.65 / 3.93 / 1.37 | 18.12 / 14.25 / 36.11 / 12.00 | 70.26 / 54.59 / 126.00 / 64.01 |
+| 14 | 7.79 / 6.37 / 15.75 / 8.18 | 124.29 / 98.69 / 249.23 / 159.10 | > 300 / > 300 / > 300 / > 300 |
+| 16 | 31.77 / 25.24 / 63.01 / 97.43 | > 300 / > 300 / > 300 / > 300 | · / · / · / · |
+| 18 | 139.53 / 107.31 / > 300 / > 300 | · / · / · / · | · / · / · / · |
+| 20 | > 300 / > 300 / · / · | · / · / · / · | · / · / · / · |
+
+`cycle4`, build + iteration in seconds (TreeTrie / ColumnTrie / HashTrie / HashIndex):
+
+| scale | uniform | mild | graph500 |
+|---|---|---|---|
+| 10 | 0.52 / 0.35 / 0.72 / 1.20 | 2.19 / 1.44 / 3.09 / 6.03 | 5.31 / 3.62 / 7.86 / 14.60 |
+| 12 | 2.26 / 1.55 / 3.46 / 6.58 | 13.94 / 9.90 / 26.86 / 75.96 | 63.92 / 39.82 / 101.97 / 288.47 |
+| 14 | 10.02 / 6.25 / 14.88 / 48.65 | 88.53 / 60.66 / 148.37 / > 300 | > 300 / > 300 / > 300 / > 300 |
+| 16 | 47.88 / 31.18 / 72.85 / > 300 | > 300 / > 300 / > 300 / · | · / · / · / · |
+| 18 | > 300 / 203.77 / > 300 / · | · / · / · / · | · / · / · / · |
+| 20 | · / > 300 / · / · | · / · / · / · | · / · / · / · |
+
+`clique4`, build + iteration in seconds (TreeTrie / ColumnTrie / HashTrie / HashIndex):
+
+| scale | uniform | mild | graph500 |
+|---|---|---|---|
+| 10 | 0.04 / 0.03 / 0.04 / 0.07 | 0.63 / 0.43 / 0.61 / 1.62 | 2.81 / 2.06 / 3.66 / 8.32 |
+| 12 | 0.18 / 0.15 / 0.13 / 0.22 | 3.01 / 1.88 / 2.46 / 9.11 | 26.39 / 17.39 / 43.14 / 115.83 |
+| 14 | 0.66 / 0.44 / 0.47 / 1.58 | 8.30 / 5.68 / 6.77 / 32.25 | 187.69 / 130.89 / > 300 / > 300 |
+| 16 | 4.02 / 2.34 / 2.13 / 13.99 | 32.06 / 19.49 / 20.21 / 173.16 | > 300 / > 300 / · / · |
+| 18 | 44.40 / 14.68 / 9.03 / 60.08 | 148.38 / 85.37 / 98.05 / > 300 | · / · / · / · |
+| 20 | 257.42 / 82.62 / 38.02 / 228.04 | > 300 / > 300 / 279.32 / · | · / · / · / · |
+| 22 | > 300 / > 300 / 156.84 / > 300 | · / · / > 300 / · | · / · / · / · |
+
+What it shows:
+
+- **Uniform skew has no 4-cliques from scale 14 on**, and its triangle count stays near
+  33,000 at every scale: its `clique4` is useful at scale 12 at most.
+- **Answer counts grow with skew by orders of magnitude at one size**: scale 16 has 3.4×10⁴
+  triangles under uniform skew and 1.3×10⁸ under Graph500. `path3` and `cycle4` explode
+  first: every cell stays within 300 s up to scale 12 under Graph500, 14 under mild skew and
+  16 under uniform skew (cycle4's HashIndex excepted).
+- **The binary hash join (HashIndex) times out first on every query**, as expected of a binary
+  plan on cyclic queries; ColumnTrie is the fastest LFTJ cell everywhere (about 0.6×
+  TreeTrie), and HashTrie overtakes it on `clique4` under uniform skew from scale 16.
+- **Probe memory** peaked at 2.8 GiB at scale 20 and 11 GiB at scale 22.
+- **The ladder overstates HashTrie's times.** It ran beside other jobs on a shared host, and
+  HashTrie suffers most from that: on an exclusive host `clique4` of `rmat-graph500-s12` takes
+  25 s on HashTrie against 43 s in the ladder, and 15.7 s on ColumnTrie against 17.4 s. Exclusive
+  runs put HashTrie at 1.6–2.4× ColumnTrie's iteration time on R-MAT, not 2–3.8×.
+- **HashTrie's gap is not its hasher.** On those exclusive runs (graph500-s12 `clique4`,
+  graph500-s14 `triangle`, uniform-s16 `triangle`), FxHash in place of the default SipHash
+  changes iteration time by at most 6%, and singleton pruning makes it slightly slower. What
+  remains is layout: a table per vertex and a random address per lookup, against ColumnTrie's
+  contiguous sorted runs walked forward by galloping seeks. That is an inference (no hardware
+  counters were read), supported by HashTrie's larger loss to host sharing.
+
+### The committed grid
+
+Picked by the user from the ladder (2026-11-12): scales four times apart, from in-L3 to
+DRAM, under all three skews; Graph500 stops at 16 and takes 14 in place of 20, since its
+`triangle` costs about 290 s per run at 20 on the fastest cell. A query is kept where every
+worst-case-optimal cell (TreeTrie, ColumnTrie, HashTrie) finished it within the ladder's
+300 s limit, with one exception: `clique4` of `rmat-graph500-s14`, which HashTrie finishes in
+209 s on an exclusive host (it timed out in the shared-host ladder; see below), kept so that
+Graph500's `clique4` has two grid scales. Its single runs (131 s ColumnTrie, 188 s TreeTrie,
+209 s HashTrie) are the grid's slowest; the next take about two minutes (HashTrie: 126 s on
+`path3` of `rmat-graph500-s12`, 120 s on `triangle` of `rmat-mild-s20`). No sorted twins.
+
+| YAML | rows | queries |
+|---|---|---|
+| `rmat-uniform-s12` | 131,072 | all four |
+| `rmat-uniform-s16` | 2,097,152 | `triangle`, `path3`, `cycle4` |
+| `rmat-uniform-s20` | 33,554,432 | `triangle` |
+| `rmat-mild-s12` | 131,072 | all four |
+| `rmat-mild-s16` | 2,097,152 | `triangle`, `clique4` |
+| `rmat-mild-s20` | 33,554,432 | `triangle` |
+| `rmat-graph500-s12` | 131,072 | all four |
+| `rmat-graph500-s14` | 524,288 | `triangle`, `clique4` |
+| `rmat-graph500-s16` | 2,097,152 | `triangle` |
+
+**The binary hash join in the sweep.** Time the HashIndex cell under Criterion only where its
+single run in the ladder took at most 60 s: every query of `rmat-uniform-s12`, `triangle`,
+`path3` and `clique4` of `rmat-mild-s12`, and `triangle` of `rmat-uniform-s16`,
+`rmat-graph500-s12` and `rmat-graph500-s14`. Elsewhere its single-run time from the ladder
+(or "> 300 s") is the data point, which kermit-lab keeps apart as `estimator = single`.
+Criterion's ten samples at 4–5 minutes a run would cost close to an hour per query and
+measure a gap that one run already shows to be 5–40×. The YAMLs do not encode this; the
+sweep's cell selection does.
 
 ## Vendored generator
 
@@ -379,7 +546,7 @@ implementation of the published model, not a copy of any of the tools below.
 | Field | Value |
 |---|---|
 | Upstream | The R-MAT model, Chakrabarti, Zhan and Faloutsos, SDM 2004. Reference implementations: Graph500, GAP, PaRMAT, NetworKit's `RmatGenerator` |
-| Version pin | none: no upstream code is copied or run; NetworKit is used once, for [validation](#measurement-ladder-and-networkit-validation), in a scratch environment |
+| Version pin | none: no upstream code is copied or run; NetworKit is used once, for [validation](#validation-against-networkit), in a scratch environment |
 | Build toolchain | none (no external tool runs) |
 | Vendor path | none |
 | Committed vs fetched | nothing committed or fetched; the data is generated on first use and cached |
@@ -446,35 +613,12 @@ No test needs an external tool, so none skips.
 
 ## Future work
 
-- **The committed grid.** Only `rmat-example` is committed. After the measurement ladder
-  the user picks the grid YAMLs, named `rmat-<skew>-s<scale>.yml` (for example
-  `rmat-uniform-s16.yml`, `rmat-mild-s16.yml`, `rmat-graph500-s16.yml`), with `-sorted`
-  twins only if asked for.
+- **Scale 24.** Not measured: its generation needs about 15 GiB, and under Graph500 about
+  13 hours. At scale 22 every cell already takes minutes on `triangle`, so it would be a
+  build and space point on the benchmark node at most.
 - **Noise (D1).** A noise field could be added without moving any spec hash, if it is
   serialised only when non-default.
 - **A parallel generator.** Its output would have to stay byte-identical to the serial one.
 - **Directed or weighted graphs and other query shapes.** Out of scope: one symmetric
   relation and SNAP's four queries only.
 - **Retiring Oxford.** A later decision, once R-MAT's small sizes reproduce its findings.
-
-### Measurement ladder and NetworKit validation
-
-Neither has been run yet. Both are one-off runs, recorded in this section once they exist.
-
-**The ladder.** Scales 10, 12, 14, 16, 18 and 20 (and 22 and 24 where memory allows), under
-the three skews (uniform 0.25 / 0.25 / 0.25, mild 0.45 / 0.22 / 0.22, Graph500
-0.57 / 0.19 / 0.19), at edge factor 16, with all four queries. Per point it records
-generation time, disk, rows, peak RSS (`/usr/bin/time -v`), the draw record and each query's
-answer count. Every run goes through `loom job submit`, under a scratch `XDG_CACHE_HOME`,
-never `~/.cache/kermit`. The user then picks the committed grid: which scales, which queries
-(`triangle` and `clique4` first; `path3` and `cycle4` only where their answer counts are
-tractable), and whether sorted twins are wanted.
-
-**The validation.** Once, at scale 16 under each of the three skews, NetworKit's
-`RmatGenerator` (unweighted, `discardSelfLoops=True`, the same scale, edge factor and
-a, b, c, d) runs in a scratch `uv` environment outside the worktree, and is compared with
-kermit's output for the same parameters. NetworKit's unweighted generator also draws until m
-distinct edges (D2) and does not permute, which leaves the degree distribution unchanged.
-Compared: edge count, maximum degree, isolated vertices, degree quantiles (50, 90, 99 and
-99.9 %) and the two-sample Kolmogorov–Smirnov statistic of the degree distributions. The
-NetworKit version and the script are recorded here with the result.
