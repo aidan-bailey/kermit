@@ -1,0 +1,9 @@
+name: rmat-uniform-s16
+description: "R-MAT scale 16 (65,536 vertices, 2,097,152 edge rows once symmetrised) with uniform skew (a = b = c = d = 0.25) and shuffled rows: the triangle, path3 and cycle4 queries over one symmetric edge relation, with exact walk-semantics counts. Part of the thesis grid picked from the 2026-11-12 measurement ladder (docs/benchmarks/RMAT.md)."
+generator:
+  kind: rmat
+  scale: 16
+  a: 0.25
+  b: 0.25
+  c: 0.25
+  queries: [triangle, path3, cycle4]

@@ -1,0 +1,9 @@
+name: rmat-mild-s16
+description: "R-MAT scale 16 (65,536 vertices, 2,097,152 edge rows once symmetrised) with mild skew (a = 0.45, b = c = 0.22) and shuffled rows: the triangle and clique4 queries over one symmetric edge relation, with exact walk-semantics counts. Part of the thesis grid picked from the 2026-11-12 measurement ladder (docs/benchmarks/RMAT.md)."
+generator:
+  kind: rmat
+  scale: 16
+  a: 0.45
+  b: 0.22
+  c: 0.22
+  queries: [triangle, clique4]

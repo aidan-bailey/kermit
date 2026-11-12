@@ -1,0 +1,9 @@
+name: rmat-uniform-s20
+description: "R-MAT scale 20 (1,048,576 vertices, 33,554,432 edge rows once symmetrised) with uniform skew (a = b = c = d = 0.25) and shuffled rows: the triangle query over one symmetric edge relation, with exact walk-semantics counts. Part of the thesis grid picked from the 2026-11-12 measurement ladder (docs/benchmarks/RMAT.md)."
+generator:
+  kind: rmat
+  scale: 20
+  a: 0.25
+  b: 0.25
+  c: 0.25
+  queries: [triangle]

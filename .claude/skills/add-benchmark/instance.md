@@ -20,11 +20,11 @@ taken. Give only the keys that differ from the defaults: every key is part of
 the spec's hash, and a default left out keeps the file short.
 
 ```yaml
-name: rmat-uniform-s16
-description: "R-MAT at scale 16 (2,097,152 rows), uniform skew, all four queries"
+name: rmat-uniform-s18
+description: "R-MAT at scale 18 (8,388,608 rows), uniform skew, all four queries"
 generator:
   kind: rmat
-  scale: 16
+  scale: 18
   a: 0.25
   b: 0.25
   c: 0.25
@@ -78,4 +78,4 @@ so its probe verifies nothing; its doc says why.
   new file instead, unless the old one is wrong.
 - **Names.** `bench gen` names its outputs `<kind>-<setting>-<tag>` and refuses
   a tag whose name matches a committed YAML. Name a YAML after what it measures
-  (`rmat-uniform-s16`), not like a `bench gen` output.
+  (`rmat-uniform-s18`), not like a `bench gen` output.

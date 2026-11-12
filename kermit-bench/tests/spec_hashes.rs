@@ -22,8 +22,9 @@ use {
 /// The `benchmarks/*.yml` files that carry a `generator:` block: 33 JOB
 /// templates, two each of H2O, SNAP, LUBM and WatDiv, `watdiv-basic`, the
 /// four LSQB scale factors (`lsqb-sf0.1`, `lsqb-sf1`, `lsqb-sf10`,
-/// `lsqb-sf100`) and `rmat-example`.
-const COMMITTED_SPEC_COUNT: usize = 47;
+/// `lsqb-sf100`), `rmat-example` and the nine R-MAT grid points
+/// (`rmat-{uniform,mild}-s{12,16,20}`, `rmat-graph500-s{12,14,16}`).
+const COMMITTED_SPEC_COUNT: usize = 56;
 
 /// `(file name, spec_hash)` of every committed generator spec.
 const COMMITTED: &[(&str, &str)] = &[
@@ -194,6 +195,42 @@ const COMMITTED: &[(&str, &str)] = &[
     (
         "rmat-example.yml",
         "411e76726e1aaa21cc7761bc4cb0acde828edca1395c34605c9d9bd52d63f216",
+    ),
+    (
+        "rmat-graph500-s12.yml",
+        "b053c0b084433e3f6ffc769248fd600ac5bf0326d89da1cb93ec5f24778193b4",
+    ),
+    (
+        "rmat-graph500-s14.yml",
+        "0361edf961ca880dd6921a5f9f14981027b437e813a1d96ba57bd1797959b7fa",
+    ),
+    (
+        "rmat-graph500-s16.yml",
+        "5980a9bb73ee261eb7f3cd67d03555e8e9349571f4906d8f0f79566a478c9b2f",
+    ),
+    (
+        "rmat-mild-s12.yml",
+        "5eab6e01b5fb41a9136c7f1f0f16dce65c31f73d007db27cdeef271dca80bccb",
+    ),
+    (
+        "rmat-mild-s16.yml",
+        "0f9e470a7e22ac0aa97ac4e97114fd2753efeb594c58463f21e10999bc31c360",
+    ),
+    (
+        "rmat-mild-s20.yml",
+        "5db5090d984fb815dab500262e8c8ab693fdb6c082d9530706bcaef286f0cdce",
+    ),
+    (
+        "rmat-uniform-s12.yml",
+        "66875fbb18cea9885180cbd1fe5564c014711e0afccabb09b530f85d5e74173e",
+    ),
+    (
+        "rmat-uniform-s16.yml",
+        "cb1d1bcf1938ab2c320ff8732ef7dbf22f93b16ca4cbc4dda25e1cdcc76b8b7e",
+    ),
+    (
+        "rmat-uniform-s20.yml",
+        "00538af664239386b943edbfbe3b20e2e1eb72fffceb7e4e6cb84ec4e569e2b3",
     ),
     (
         "snap-amazon.yml",

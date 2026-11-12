@@ -1,0 +1,6 @@
+name: rmat-graph500-s14
+description: "R-MAT scale 14 (16,384 vertices, 524,288 edge rows once symmetrised) with Graph500 skew (a = 0.57, b = c = 0.19) and shuffled rows: the triangle and clique4 queries over one symmetric edge relation, with exact walk-semantics counts. Part of the thesis grid picked from the 2026-11-12 measurement ladder (docs/benchmarks/RMAT.md)."
+generator:
+  kind: rmat
+  scale: 14
+  queries: [triangle, clique4]

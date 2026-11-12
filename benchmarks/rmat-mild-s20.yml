@@ -1,0 +1,9 @@
+name: rmat-mild-s20
+description: "R-MAT scale 20 (1,048,576 vertices, 33,554,432 edge rows once symmetrised) with mild skew (a = 0.45, b = c = 0.22) and shuffled rows: the triangle query over one symmetric edge relation, with exact walk-semantics counts. Part of the thesis grid picked from the 2026-11-12 measurement ladder (docs/benchmarks/RMAT.md)."
+generator:
+  kind: rmat
+  scale: 20
+  a: 0.45
+  b: 0.22
+  c: 0.22
+  queries: [triangle]

@@ -1,0 +1,5 @@
+name: rmat-graph500-s12
+description: "R-MAT scale 12 (4,096 vertices, 131,072 edge rows once symmetrised) with Graph500 skew (a = 0.57, b = c = 0.19) and shuffled rows: all four queries over one symmetric edge relation, with exact walk-semantics counts. Part of the thesis grid picked from the 2026-11-12 measurement ladder (docs/benchmarks/RMAT.md)."
+generator:
+  kind: rmat
+  scale: 12

@@ -10,7 +10,7 @@ This directory holds YAML benchmark definitions consumed by the `kermit bench` C
 - `watdiv-example.yml`, `watdiv-basic.yml`, `lubm-example.yml`, and `lubm-reference.yml` are generator-driven examples illustrating the generator schema below; `watdiv-stress-default.yml` is a declarative generator spec (distinct from the frozen `watdiv-stress-*` snapshots covered later).
 - `snap-amazon.yml` and `snap-dblp.yml` are generator-driven SNAP community graphs (`kind: snap`: one symmetric `edge` relation, four graph-pattern queries with exact `expected` counts); see [`docs/benchmarks/SNAP.md`](../docs/benchmarks/SNAP.md).
 - `h2o.yml` and `h2o-sorted.yml` are generator-driven H2O db-benchmark joins at N = 1e7 (`kind: h2o`: six relations, three queries with exact `expected` counts; the second writes every relation sorted); see [`docs/benchmarks/H2O.md`](../docs/benchmarks/H2O.md).
-- `rmat-example.yml` is a generator-driven R-MAT synthetic graph (`kind: rmat`: one symmetric `edge` relation at scale 10, SNAP's `triangle` and `clique4` queries with exact `expected` counts); see [`docs/benchmarks/RMAT.md`](../docs/benchmarks/RMAT.md).
+- `rmat-example.yml` is a generator-driven R-MAT synthetic graph (`kind: rmat`: one symmetric `edge` relation at scale 10, SNAP's `triangle` and `clique4` queries with exact `expected` counts); see [`docs/benchmarks/RMAT.md`](../docs/benchmarks/RMAT.md). The thesis grid adds nine: `rmat-uniform-s12.yml`, `rmat-uniform-s16.yml`, `rmat-uniform-s20.yml`, `rmat-mild-s12.yml`, `rmat-mild-s16.yml`, `rmat-mild-s20.yml`, `rmat-graph500-s12.yml`, `rmat-graph500-s14.yml` and `rmat-graph500-s16.yml`, each with the queries its measured costs allow (RMAT.md, "The committed grid").
 - `job-1.yml` … `job-33.yml` are generator-driven specs for the Join Order Benchmark, one per template (`kind: job`: `job-6` holds queries 6a–6f, each with DuckDB's `COUNT(*)` as its `expected`); see [`docs/benchmarks/JOB.md`](../docs/benchmarks/JOB.md).
 - `lsqb-sf0.1.yml`, `lsqb-sf1.yml`, `lsqb-sf10.yml` and `lsqb-sf100.yml` are generator-driven LSQB benchmarks over the LDBC social network (`kind: lsqb`: 17 relations, queries `q1` to `q4` with LSQB's published counts as `expected`; the SF 100 one runs `q2` to `q4` only, since `q1` has 38.3 billion answers there); see [`docs/benchmarks/LSQB.md`](../docs/benchmarks/LSQB.md).
 
@@ -244,7 +244,7 @@ generator:
 `h2o-sorted` generates the six H2O relations at N = 1e7 with every relation's rows sorted on first use; `h2o` is the same with `order` omitted (shuffled). `seed` defaults to 108. See `docs/benchmarks/H2O.md`.
 
 ```yaml
-name: rmat-uniform-s12
+name: rmat-uniform-s12-sorted
 description: "R-MAT scale 12, uniform skew, rows sorted: SNAP's four graph queries over a synthetic graph."
 generator:
   kind: rmat
@@ -255,7 +255,7 @@ generator:
   order: sorted
 ```
 
-This is an illustration, not a committed file; the committed example is `rmat-example.yml` (scale 10, Graph500 skew, `queries: [triangle, clique4]`). `rmat-uniform-s12` would generate 4,096 vertices and 65,536 edges (131,072 rows) at uniform skew with the rows sorted on first use. `edge_factor` defaults to 16 and `seed` to 1. See `docs/benchmarks/RMAT.md`.
+This is an illustration, not a committed file: the sorted twin of the committed `rmat-uniform-s12.yml`. `rmat-uniform-s12-sorted` would generate 4,096 vertices and 65,536 edges (131,072 rows) at uniform skew with the rows sorted on first use. `edge_factor` defaults to 16 and `seed` to 1. See `docs/benchmarks/RMAT.md`.
 
 ```yaml
 name: job-6
