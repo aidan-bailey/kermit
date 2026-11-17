@@ -51,10 +51,12 @@ pub struct CostBasedOptimiser {
 
 impl CostBasedOptimiser {
     /// The default [`state_budget`](Self::state_budget): 2¹⁴ = 16,384 sets,
-    /// every subset of 14 variables. A query of up to 14 variables is always
-    /// searched in full, since its 2ⁿ − 1 sets fit the budget; the budget only
-    /// bounds the planning time of a query of more. The most any committed
-    /// query has is 12 variables (4,095 sets).
+    /// every subset of 14 join keys. The search orders the join keys only
+    /// (#116), so a query of up to 14 join keys is always searched in full
+    /// however many variables are payload, since its 2ᵏ − 1 sets fit the
+    /// budget; the budget only bounds the planning time of a query of more.
+    /// The largest committed query, WatDiv's q0034, has 12 variables but three
+    /// join keys, so it reaches 7 sets.
     pub const DEFAULT_STATE_BUDGET: usize = 1 << 14;
 }
 
