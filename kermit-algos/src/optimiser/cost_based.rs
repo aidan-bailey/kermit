@@ -4,8 +4,8 @@ use {
     crate::{
         analysis::analyse,
         optimiser::{
-            estimate::AtomStats, CardinalityOptimiser, CatalogStats, QueryOptimiser, QueryPlan,
-            StatisticsLevel,
+            estimate::{containment_divisor, AtomStats},
+            CardinalityOptimiser, CatalogStats, QueryOptimiser, QueryPlan, StatisticsLevel,
         },
     },
     kermit_parser::JoinQuery,
@@ -186,16 +186,7 @@ impl<'q> CostModel<'q> {
                 distinct_of[v].push(atom.distinct[column]);
             }
         }
-        let mut denominator = 1.0;
-        for v in met {
-            let counts = &mut distinct_of[v];
-            counts.sort_by(f64::total_cmp);
-            for &count in &counts[1..] {
-                // Clamped, so an empty relation cannot divide by zero.
-                denominator *= count.max(1.0);
-            }
-        }
-        numerator / denominator
+        numerator / containment_divisor(&mut distinct_of, &met)
     }
 }
 
