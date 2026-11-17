@@ -17,9 +17,12 @@ src/
                     repeated-variable filter, and the columns it keeps
   index_plan.rs     turns a plan into the indexes a query builds (relation, filter,
                     column order)
-  join_order.rs     turns a variable order into a left-deep join order (private;
-                    index_plan.rs uses it under TrieLevels::ProbeKeys)
-  optimiser/        planning: QueryOptimiser, QueryPlan, CatalogStats, the policies
+  probe_plan.rs     turns a left-deep join order into each atom's probe key and the
+                    reordered plan V′ (private; index_plan.rs uses it under
+                    TrieLevels::ProbeKeys)
+  optimiser/        planning: QueryOptimiser, QueryPlan, CatalogStats, the policies,
+                    and join_order/, the JoinOrderOptimiser seam (DerivedJoinOrder,
+                    CostBasedJoinOrder) the binary hash join's join order comes from
   sorted/           the TrieIterable family
   hash/             the HashTrieIterable family
   keyed/            the KeyedIterable family (binary_hash_join.rs)

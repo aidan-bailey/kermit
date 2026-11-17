@@ -38,6 +38,15 @@ over depths:
 An empty relation estimates 0. Distinct counts are clamped to at least 1 in
 the denominator.
 
+`AtomStats` (the per-access tuple and distinct counts, with `of` and `projection_size`)
+and the containment denominator (`containment_divisor`) live in
+`kermit-algos/src/optimiser/estimate.rs`, shared with
+[`CostBasedJoinOrder`](./cost-based-join-order.md), the join-order search for the binary
+hash join, which prices whole joins of atoms rather than projections onto bound
+variables. The move changed no plan here: `worked_example_estimates`,
+`worked_example_plans`, `the_search_finds_the_cheapest_order` and
+`kermit-algos/tests/cost_based_watdiv_plans.rs` pin them.
+
 ## Search
 
 A forward dynamic programme over the **join keys**, the variables two or
@@ -259,6 +268,18 @@ under `--optimiser cost-based` with every column order allowed, through
 column-trie, hash-trie) returned DuckDB's counts, each in under 1 s of wall
 time, loading included. Under the stored order, with the same optimiser on
 tree-trie, 8 of the 10 ran past 60 s; q0008 took 10.9 s and q0085 7.9 s.
+
+## Pairing with the join order
+
+`CostBasedOptimiser` plans the *variable* order. On the hash-index cell (`-i hash-index
+-a binary-hash-join`) the binary hash join also needs a *join order*, chosen by a
+`JoinOrderOptimiser`. `QueryOptimiser::default_join_ordering` names the pairing:
+`CostBasedOptimiser` overrides it to `JoinOrdering::CostBased`, so under
+`--optimiser cost-based` the hash-index cell's join order is searched with statistics
+([`CostBasedJoinOrder`](./cost-based-join-order.md)); every other optimiser keeps
+`JoinOrdering::Derived` ([`DerivedJoinOrder`](./derived-join-order.md)), so its hash-index cell
+does not move. `--join-order derived|cost-based` overrides the pairing on that cell. No trie
+cell, and no variable plan of this optimiser, changes.
 
 ## CLI
 

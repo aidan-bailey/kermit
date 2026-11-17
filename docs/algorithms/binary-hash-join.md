@@ -8,7 +8,7 @@ A left-deep, pipelined binary hash join: the conventional join plan, and the bas
 
 It is not worst-case optimal. Its work is proportional to the sum of the sizes of its intermediate results, and on a cyclic query an intermediate result can exceed the AGM bound that [`HashTriejoin`](hash-triejoin.md) and [`LeapfrogTriejoin`](leapfrog-triejoin.md) meet. That gap is what this cell measures.
 
-It runs over the third iterator family, `KeyedIterable` ([`HashIndex`](../data-structures/hash-index.md)): an index keyed on its leading columns, probed by exact match. Its join order comes from the optimiser's variable order, not from a binary-join optimiser (see "Where the join order comes from").
+It runs over the third iterator family, `KeyedIterable` ([`HashIndex`](../data-structures/hash-index.md)): an index keyed on its leading columns, probed by exact match. Its join order comes from a join-order optimiser (`--join-order`, which follows `--optimiser` when unset; see "Where the join order comes from").
 
 ## Pseudocode
 
@@ -46,7 +46,7 @@ Rust mapping, in [`kermit-algos/src/keyed/binary_hash_join.rs`](../../kermit-alg
 - One loop level → `descend(steps, row, emit)`. Each step owns its key buffer, so a level's key stays intact while the levels below it run.
 - A step and the invariant check → `Step::new`.
 
-**Where the join order comes from.** `join_for_each` reads the executed body left to right and derives nothing. [`plan_indexes`](../../kermit-algos/src/index_plan.rs) under `TrieLevels::ProbeKeys` does the deriving, by the rule of [`join_order.rs`](../../kermit-algos/src/join_order.rs), which reads a variable order as a sequence of binding events: each variable of the order that is not yet bound joins the atom that binds it (the unjoined atom containing it with the most variables already bound, ties to the earliest in the body), and an atom whose variables are then all bound is probed at once. The order `V′` it returns lists each joined atom's new variables after its key variables, so an index whose columns follow `V′` has its key first, and `IndexSpec::levels` is the key length: `0` for the driver (the first atom) and for an atom joined across a cross product.
+**Where the join order comes from.** `join_for_each` reads the executed body left to right and derives nothing. The order is chosen once per query, in `kermit::db::prepare`, under `TrieLevels::ProbeKeys` only: the `Planner` asks its [`JoinOrderOptimiser`](../../kermit-algos/src/optimiser/join_order/mod.rs) for a `JoinOrder` (the body atoms' sequence, nothing else) and hands it to [`plan_indexes_with_join_order`](../../kermit-algos/src/index_plan.rs). Two optimisers exist: [`DerivedJoinOrder`](../optimisers/derived-join-order.md), the rule the cell always used, which reads the optimiser's variable order as a sequence of binding events (each variable of the order that is not yet bound joins the unjoined atom containing it with the most variables already bound, ties to the earliest in the body; an atom whose variables are then all bound is probed at once), and [`CostBasedJoinOrder`](../optimisers/cost-based-join-order.md), Selinger's left-deep dynamic programme over estimated intermediate result sizes. `--join-order derived|cost-based` picks one; unset, it follows `--optimiser` (`cost-based` gives `cost-based`, the others `derived`). From the order, [`probe_plan`](../../kermit-algos/src/probe_plan.rs) computes each atom's key (its variables bound by the atoms before it) and the reordered plan `V′`, in which every joined atom's new variables follow its key variables, so an index whose columns follow `V′` has its key first, and `IndexSpec::levels` is the key length: `0` for the driver (the first atom) and for an atom joined across a cross product. No optimiser states a key, so none can state a wrong one.
 
 ## Invariants
 
@@ -100,5 +100,6 @@ T(X, Z) = {(1, 3), (1, 4), (2, 5)}
 
 - [`HashIndex`](../data-structures/hash-index.md): the keyed index this algorithm probes.
 - [`HashTriejoin`](hash-triejoin.md) and [`LeapfrogTriejoin`](leapfrog-triejoin.md): the worst-case optimal cells this one is the baseline for.
-- `kermit_algos::plan_indexes` ([`index_plan.rs`](../../kermit-algos/src/index_plan.rs)) and `join_order.rs` ([`join_order.rs`](../../kermit-algos/src/join_order.rs)): the `ProbeKeys` planning that produces the executed query.
+- `kermit_algos::plan_indexes` and `plan_indexes_with_join_order` ([`index_plan.rs`](../../kermit-algos/src/index_plan.rs)) and `probe_plan` ([`probe_plan.rs`](../../kermit-algos/src/probe_plan.rs)): the `ProbeKeys` planning that produces the executed query.
+- [`cost-based-join-order.md`](../optimisers/cost-based-join-order.md) and [`derived-join-order.md`](../optimisers/derived-join-order.md): the two join-order optimisers.
 - `define_multiway_join_test_suite!` ([`kermit/tests/common/macros.rs`](../../kermit/tests/common/macros.rs)) — combinatorial coverage; this algorithm passes all 16 patterns over `HashIndex` under every optimiser (`kermit/tests/join_tests.rs`), and `kermit/tests/all_orders.rs` runs every shape under every variable order.
