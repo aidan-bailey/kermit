@@ -67,8 +67,8 @@ pub(crate) fn derived_order(query: &JoinQuery, plan: &QueryPlan) -> JoinOrder {
     JoinOrder::new(joiner.atoms().to_vec())
 }
 
-/// Today's rule: the join order the binary hash join has always read off the
-/// variable order (`derived_order`). It ignores statistics.
+/// The derived rule: the join order the binary hash join has always read off
+/// the variable order (`derived_order`). It ignores statistics.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DerivedJoinOrder;
 
