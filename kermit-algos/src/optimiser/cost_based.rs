@@ -739,7 +739,7 @@ pub(in crate::optimiser) mod tests {
     }
 
     /// Every order of `num_vars` variables, in lexicographic order.
-    fn every_order(num_vars: usize) -> Vec<Vec<usize>> {
+    pub(in crate::optimiser) fn every_order(num_vars: usize) -> Vec<Vec<usize>> {
         fn extend(num_vars: usize, order: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
             if order.len() == num_vars {
                 out.push(order.clone());

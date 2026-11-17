@@ -225,7 +225,7 @@ mod tests {
         super::*,
         crate::{
             optimiser::{
-                cost_based::tests::{random_case, stats_for, stats_of, Counts, Lcg},
+                cost_based::tests::{every_order, random_case, stats_for, stats_of, Counts, Lcg},
                 estimate::containment_divisor,
                 LexicographicOptimiser, QueryOptimiser,
             },
@@ -515,5 +515,86 @@ mod tests {
             .search(&q, &plan_of(&q), &stats)
             .expect("a 45-atom chain reaches 1,035 sets");
         assert_eq!(order.validate(&q), Ok(()));
+    }
+
+    /// Whether `order` is a left-deep order without a needless Cartesian
+    /// product: each atom shares a variable with an earlier one, or no unjoined
+    /// atom does. Read from the atoms' variables, independently of the model's
+    /// bitmasks.
+    fn cross_product_free(atom_vars: &[Vec<usize>], order: &[usize]) -> bool {
+        let shares = |a: usize, joined: &[usize]| {
+            joined
+                .iter()
+                .any(|&b| atom_vars[a].iter().any(|v| atom_vars[b].contains(v)))
+        };
+        (1..order.len()).all(|i| {
+            let joined = &order[..i];
+            shares(order[i], joined) || !order[i..].iter().any(|&a| shares(a, joined))
+        })
+    }
+
+    /// The search is exact for its cost model: on 300 random queries whose
+    /// statistics span orders of magnitude, its order is cross-product-free
+    /// and costs what the cheapest such order does, as brute force over every
+    /// permutation of the atoms finds it. Exactly, although `f64` rounds: the
+    /// search and `cost_of` sum an order's estimates in the same order, and
+    /// rounding is monotonic, so no order can come out cheaper than the
+    /// search's. (Equal-cost orders may differ in their last bit, so the test
+    /// compares costs, not orders; `ties_go_to_the_smaller_order` pins the
+    /// tie-break where the costs are bit-equal.)
+    #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "enumerates every order, minutes under Miri; the tests above run the search there"
+    )]
+    fn the_search_finds_the_cheapest_join_order() {
+        let mut nontrivial = 0;
+        for seed in 0..JOIN_ORDER_SEEDS {
+            let (text, relations) = random_case(&mut Lcg(seed), Counts::Wide);
+            let q: JoinQuery = text.parse().unwrap();
+            let stats = stats_of(&q, &relations);
+            let model = JoinModel::new(&q, &stats);
+            let atom_vars = analyse(&q).predicate_variables;
+            let costs: Vec<f64> = every_order(q.body.len())
+                .iter()
+                .filter(|order| cross_product_free(&atom_vars, order))
+                .map(|order| cost_of(&model, order))
+                .collect();
+            let least = costs
+                .iter()
+                .copied()
+                .min_by(f64::total_cmp)
+                .expect("an order");
+            let most = costs
+                .iter()
+                .copied()
+                .max_by(f64::total_cmp)
+                .expect("an order");
+            let order = CostBasedJoinOrder::default()
+                .search(&q, &plan_of(&q), &stats)
+                .expect("four atoms fit the budget");
+            assert!(
+                cross_product_free(&atom_vars, order.atoms()),
+                "seed {seed}: {text}: {:?} joins across a product",
+                order.atoms()
+            );
+            assert_eq!(
+                cost_of(&model, order.atoms()),
+                least,
+                "seed {seed}: {text}: searched {:?}",
+                order.atoms()
+            );
+            if most > least {
+                nontrivial += 1;
+            }
+        }
+        // A case whose valid orders all cost the same tests nothing. Two atoms
+        // of different relations already differ, so most seeds count; the
+        // floor fails the test if `random_case` degenerates into queries the
+        // search plans trivially.
+        assert!(
+            nontrivial >= 150,
+            "only {nontrivial} of {JOIN_ORDER_SEEDS} random cases have orders of different cost"
+        );
     }
 }
