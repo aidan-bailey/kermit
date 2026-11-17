@@ -85,9 +85,9 @@ impl SweepCell {
 /// The sweep a run covers: its kermit cells (from `-i` / `-a`, already
 /// expanded by [`resolve_sweep`], empty without them), then its engines.
 ///
-/// `given` are the `--ds-*` flags the user passed. They reach kermit cells
-/// only, so one given with no kermit cell would be silently ignored, which is
-/// a usage error (#86).
+/// `given` are the flags the user passed that reach kermit cells only: the
+/// `--ds-*` flags and `--join-order` (`PlannerArgs::given`). One given with no
+/// kermit cell would be silently ignored, which is a usage error (#86).
 ///
 /// # Errors
 ///
@@ -884,7 +884,8 @@ pub(crate) fn check_join_group_directories(
 /// four valid cells; when the user named a single incompatible pair there
 /// is nothing left to run and that is a usage error.
 ///
-/// `given` are the `--ds-*` flags the user passed ([`DsFlag::given`]).
+/// `given` are the `--ds-*` flags and `--join-order` the user passed
+/// ([`DsFlag::given`], `PlannerArgs::given`).
 /// [`DsChoices::resolve`] has checked them against `-i` alone, which under
 /// `-i all` accepts every flag; but `-a` can then drop every cell with a
 /// flag's axis (`-i all -a leapfrog-triejoin --ds-config …` runs no
