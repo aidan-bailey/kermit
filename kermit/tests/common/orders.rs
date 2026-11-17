@@ -1,7 +1,11 @@
-//! A test-only optimiser that forces the variable order, so a test can run
-//! one query under every order its variables admit.
+//! Test-only optimisers that force the variable order and the join order, so
+//! a test can run one query under every order its variables, or its atoms,
+//! admit.
 
-use kermit_algos::{canonical_names, CatalogStats, JoinQuery, QueryOptimiser, QueryPlan};
+use kermit_algos::{
+    canonical_names, CatalogStats, JoinOrder, JoinOrderOptimiser, JoinQuery, QueryOptimiser,
+    QueryPlan,
+};
 
 /// Plans the order it holds: the listed variables first, in that order,
 /// then any variable it does not list in canonical order. A test lists every
@@ -40,6 +44,23 @@ impl QueryOptimiser for FixedOrder {
         QueryPlan {
             variable_ordering: ordering,
         }
+    }
+}
+
+/// Joins the atoms in the order it holds, whatever the query and the plan:
+/// the binary hash join's driver is `self.0[0]`, then each next atom. It
+/// reads no statistics, so it needs only the default
+/// [`StatisticsLevel`](kermit_algos::StatisticsLevel). It does not validate:
+/// `plan_indexes_with_join_order` does, so a test that passes anything but a
+/// permutation of the access query's atoms panics there.
+#[derive(Clone, Debug)]
+pub struct FixedJoinOrder(pub Vec<usize>);
+
+impl JoinOrderOptimiser for FixedJoinOrder {
+    fn join_order(
+        &self, _query: &JoinQuery, _plan: &QueryPlan, _stats: &CatalogStats,
+    ) -> JoinOrder {
+        JoinOrder::new(self.0.clone())
     }
 }
 

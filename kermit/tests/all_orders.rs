@@ -20,14 +20,15 @@ use {
     clap::ValueEnum,
     common::{
         oracle::{oracle, Lcg, Relations},
-        orders::{every_order, FixedOrder},
+        orders::{every_order, FixedJoinOrder, FixedOrder},
         shapes::{catalog_at, catalog_for, full_query, random_data, shapes, SEEDS},
     },
     kermit::db::{build, execute, prepare, Catalog},
     kermit_algos::{
-        analyse, canonical_names, rewrite_placeholders, BinaryHashJoin, CatalogStats,
-        CostBasedOptimiser, HashTriejoin, JoinAlgo, JoinQuery, LeapfrogTriejoin, Optimiser,
-        Planner, QueryOptimiser, StatisticsLevel,
+        analyse, canonical_names, extract_accesses, rewrite_placeholders, BinaryHashJoin,
+        CatalogStats, CostBasedOptimiser, HashTriejoin, JoinAlgo, JoinOrderOptimiser, JoinQuery,
+        LeapfrogTriejoin, LexicographicOptimiser, Optimiser, Planner, QueryOptimiser, QueryPlan,
+        StatisticsLevel,
     },
     kermit_ds::{
         Cardinality, ColumnTrie, EagerExpansion, HashIndex, HashTrie, KeyLevels, LazyExpansion,
@@ -442,6 +443,167 @@ fn a_forced_order_reverses_the_index_columns() {
     };
     assert_eq!(columns(["X", "Y"]), vec![vec![0, 1]]);
     assert_eq!(columns(["Y", "X"]), vec![vec![1, 0]]);
+}
+
+#[test]
+fn fixed_join_order_returns_its_atoms() {
+    let query: JoinQuery = "Q(X, Y, Z) :- r0(X), r1(Y), r2(Z).".parse().unwrap();
+    let plan = QueryPlan {
+        variable_ordering: vec![0, 1, 2],
+    };
+    let fixed = FixedJoinOrder(vec![2, 0, 1]);
+    assert_eq!(
+        fixed
+            .join_order(&query, &plan, &CatalogStats::default())
+            .atoms(),
+        [2, 0, 1]
+    );
+    assert_eq!(fixed.required_statistics(), StatisticsLevel::TupleCounts);
+}
+
+/// The forced join order reaches the index specs: the first atom of the
+/// order drives (levels 0), and each later atom is keyed on the variables
+/// the earlier ones bound, none for a Cartesian product.
+#[test]
+fn a_forced_join_order_reaches_the_index_specs() {
+    let specs = |relations: &Relations, text: &str, order: Vec<usize>| {
+        let catalog = catalog_for(relations);
+        let query: JoinQuery = text.parse().unwrap();
+        let planner = Planner::with_join_order(
+            Box::new(LexicographicOptimiser),
+            Box::new(FixedJoinOrder(order)),
+        );
+        let prepared = prepare(
+            &catalog,
+            &query,
+            &planner,
+            <HashIndexSip as Relation>::TRIE_LEVELS,
+        )
+        .unwrap();
+        prepared
+            .indexes()
+            .iter()
+            .map(|spec| (spec.relation.clone(), spec.levels))
+            .collect::<Vec<_>>()
+    };
+    let owned = |pairs: [(&str, usize); 2]| -> Vec<(String, usize)> {
+        pairs.iter().map(|&(r, l)| (r.to_string(), l)).collect()
+    };
+
+    let chain: Relations = vec![
+        rel("r0", 2, vec![vec![0, 1]]),
+        rel("r1", 2, vec![vec![1, 2]]),
+    ];
+    let text = "Q(X, Y, Z) :- r0(X, Y), r1(Y, Z).";
+    assert_eq!(
+        specs(&chain, text, vec![0, 1]),
+        owned([("r0", 0), ("r1", 1)])
+    );
+    assert_eq!(
+        specs(&chain, text, vec![1, 0]),
+        owned([("r1", 0), ("r0", 1)])
+    );
+
+    let disconnected: Relations = vec![rel("r0", 1, vec![vec![0]]), rel("r1", 1, vec![vec![1]])];
+    assert_eq!(
+        specs(&disconnected, "Q(X, Z) :- r0(X), r1(Z).", vec![1, 0]),
+        owned([("r1", 0), ("r0", 0)])
+    );
+}
+
+/// The sorted rows of `query` over `catalog` on the hash index through the
+/// binary hash join, joined in `order`. Asserts that the first index is the
+/// relation of the first atom of `order`, so a planner that stopped honouring
+/// the join order fails here instead of running one order many times.
+fn rows_in_join_order(
+    catalog: &Catalog, label: &str, query: &JoinQuery, relations: &[String], order: &[usize],
+) -> Vec<Vec<usize>> {
+    let planner = Planner::with_join_order(
+        Box::new(LexicographicOptimiser),
+        Box::new(FixedJoinOrder(order.to_vec())),
+    );
+    let prepared = prepare(
+        catalog,
+        query,
+        &planner,
+        <HashIndexSip as Relation>::TRIE_LEVELS,
+    )
+    .unwrap_or_else(|e| panic!("{label} in join order {order:?}: {e}"));
+    if let Some(&driver) = order.first() {
+        assert_eq!(
+            prepared.indexes()[0].relation,
+            relations[driver],
+            "{label}: the driver is not the first atom of join order {order:?}"
+        );
+    }
+    let indexes = build::<HashIndexSip>(catalog, &prepared);
+    let mut rows = Tuples::new(prepared.head_len());
+    execute::<HashIndexSip, BinaryHashJoin>(&prepared, &indexes, |row| rows.push(row));
+    rows.sort();
+    rows.to_vecs()
+}
+
+/// Runs `text` over `relations` on the hash index in every join order of its
+/// access atoms (Cartesian products included), and asserts each answer
+/// equals the oracle's (and `pinned`, when given). Returns whether the
+/// answer has any rows.
+fn agrees_in_every_join_order(
+    relations: &Relations, case: &str, text: &str, pinned: Option<&[Vec<usize>]>,
+) -> bool {
+    let label = format!("{case}: {text}");
+    let query: JoinQuery = text
+        .parse()
+        .unwrap_or_else(|e| panic!("{label}: unparsable: {e}"));
+    let want = oracle::<HashIndexSip>(relations, &query);
+    if let Some(pinned) = pinned {
+        assert_eq!(
+            want, pinned,
+            "{label}: the oracle disagrees with the pinned rows"
+        );
+    }
+    let catalog = catalog_for(relations);
+    let accesses = extract_accesses(&rewrite_placeholders(query.clone()))
+        .unwrap()
+        .accesses;
+    let access_relations: Vec<String> = accesses.iter().map(|a| a.relation.clone()).collect();
+    let atoms: Vec<String> = (0..accesses.len()).map(|k| k.to_string()).collect();
+    for order in every_order(&atoms) {
+        let order: Vec<usize> = order.iter().map(|k| k.parse().unwrap()).collect();
+        let got = rows_in_join_order(&catalog, &label, &query, &access_relations, &order);
+        assert_eq!(got, want, "{label} in join order {order:?}");
+    }
+    !want.is_empty()
+}
+
+/// Every shape over `SEEDS` random relations, and every pinned query, in
+/// every join order on the hash index.
+#[test]
+fn every_join_order_on_the_hash_index_matches_the_oracle() {
+    let (mut with_rows, mut total) = (0, 0);
+    for (index, shape) in shapes().iter().enumerate() {
+        for seed in SEEDS {
+            let mut rng = Lcg(1000 * index as u64 + seed);
+            let relations = random_data(&mut rng, shape.arities);
+            let case = format!("{} seed {seed}", shape.name);
+            total += 1;
+            with_rows += usize::from(agrees_in_every_join_order(
+                &relations,
+                &case,
+                shape.query,
+                None,
+            ));
+        }
+    }
+    assert!(
+        with_rows * 4 >= total,
+        "only {with_rows} of {total} queries returned a row"
+    );
+    for (relations, text, rows) in pinned() {
+        assert!(
+            agrees_in_every_join_order(&relations, "pinned", text, Some(&rows)),
+            "{text}: a pinned query must return rows"
+        );
+    }
 }
 
 /// Step 1 of #116: every optimiser plans the join keys before the payload,
