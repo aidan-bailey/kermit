@@ -597,4 +597,117 @@ mod tests {
             "only {nontrivial} of {JOIN_ORDER_SEEDS} random cases have orders of different cost"
         );
     }
+
+    /// A chain `r(A, B), s(B, C), t(C, D)` whose tiny `t` makes the search
+    /// start at the far end: it costs 1 + 1 + 1 = 3 against the derived
+    /// order's 1,000 + 1,000 + 1 = 2,001.
+    fn chain_with_a_tiny_end() -> (JoinQuery, CatalogStats) {
+        let q: JoinQuery = "Q(A, B, C, D) :- r(A, B), s(B, C), t(C, D)."
+            .parse()
+            .unwrap();
+        let stats = stats_for(&q, &[
+            ("r", 1_000, &[1_000, 1_000]),
+            ("s", 1_000, &[1_000, 1_000]),
+            ("t", 1, &[1, 1]),
+        ]);
+        (q, stats)
+    }
+
+    /// The budget counts every set reached: the chain's search reaches three
+    /// singletons, then `{r, s}` and `{s, t}`, then the whole, 6 in all. At 6
+    /// it searches; at 5 (and at 1 and 0) it gives the derived order.
+    #[test]
+    fn past_the_budget_the_order_is_derived() {
+        let (q, stats) = chain_with_a_tiny_end();
+        let plan = plan_of(&q);
+        let derived = derived_order(&q, &plan);
+        assert_eq!(derived.atoms(), &[0, 1, 2][..], "derived");
+        let search = |state_budget| {
+            CostBasedJoinOrder {
+                state_budget,
+            }
+            .search(&q, &plan, &stats)
+        };
+        assert_eq!(search(6).expect("6 sets fit").atoms(), &[2, 1, 0][..]);
+        for state_budget in [5, 1, 0] {
+            assert_eq!(search(state_budget), None, "budget {state_budget}");
+            assert_eq!(
+                CostBasedJoinOrder {
+                    state_budget
+                }
+                .join_order(&q, &plan, &stats),
+                derived,
+                "budget {state_budget}"
+            );
+        }
+        assert_eq!(
+            CostBasedJoinOrder::default()
+                .join_order(&q, &plan, &stats)
+                .atoms(),
+            &[2, 1, 0][..]
+        );
+    }
+
+    /// A chain of `atoms` atoms `r(V0, V1), r(V1, V2), …`.
+    fn chain_of(atoms: usize) -> (JoinQuery, CatalogStats) {
+        let body: Vec<String> = (0..atoms).map(|i| format!("r(V{i}, V{})", i + 1)).collect();
+        let q: JoinQuery = format!("Q(V0) :- {}.", body.join(", ")).parse().unwrap();
+        let stats = stats_for(&q, &[("r", 10, &[10, 10])]);
+        (q, stats)
+    }
+
+    /// Past 64 atoms a `u64` cannot index the sets: `search` gives `None`
+    /// and `join_order` the derived order. At exactly 64 it searches (a chain
+    /// of 64 reaches 2,080 sets).
+    #[test]
+    fn more_than_64_atoms_get_the_derived_order() {
+        let (q, stats) = chain_of(65);
+        let plan = plan_of(&q);
+        let search = CostBasedJoinOrder::default();
+        assert_eq!(search.search(&q, &plan, &stats), None);
+        assert_eq!(
+            search.join_order(&q, &plan, &stats),
+            derived_order(&q, &plan)
+        );
+
+        let (q, stats) = chain_of(64);
+        let order = search
+            .search(&q, &plan_of(&q), &stats)
+            .expect("64 atoms are searched");
+        assert_eq!(order.validate(&q), Ok(()));
+    }
+
+    /// A star of 17 atoms: `c(V1, …, V16)` and a leaf `l(Vi)` on each of its
+    /// variables. The leaves meet only through `c`, so the search reaches
+    /// every subset that holds `c` (2¹⁶ = 65,536) and each leaf alone (16):
+    /// 65,552 sets, past the default budget of 16,384. At exactly 65,552 it
+    /// searches, at 65,551 it gives the derived order.
+    #[test]
+    #[cfg_attr(miri, ignore = "reaches 65,552 sets, minutes under Miri")]
+    fn a_seventeen_atom_star_falls_back() {
+        let centre: Vec<String> = (1..=16).map(|i| format!("V{i}")).collect();
+        let leaves: Vec<String> = (1..=16).map(|i| format!("l(V{i})")).collect();
+        let text = format!("Q(V1) :- c({}), {}.", centre.join(", "), leaves.join(", "));
+        let q: JoinQuery = text.parse().unwrap();
+        let stats = stats_for(&q, &[
+            ("c", 10, &[10usize; 16][..]),
+            ("l", 10, &[10usize][..]),
+        ]);
+        let plan = plan_of(&q);
+        let derived = derived_order(&q, &plan);
+
+        let default = CostBasedJoinOrder::default();
+        assert_eq!(default.search(&q, &plan, &stats), None);
+        assert_eq!(default.join_order(&q, &plan, &stats), derived);
+
+        let search = |state_budget| {
+            CostBasedJoinOrder {
+                state_budget,
+            }
+            .search(&q, &plan, &stats)
+        };
+        assert_eq!(search(65_551), None, "one set short");
+        let order = search(65_552).expect("65,552 sets fit exactly");
+        assert_eq!(order.validate(&q), Ok(()));
+    }
 }
