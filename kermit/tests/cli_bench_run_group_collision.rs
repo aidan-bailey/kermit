@@ -20,8 +20,9 @@ fn sweep_whose_groups_share_a_criterion_directory_is_refused_before_timing() {
     let tmp = TempDir::new().expect("failed to create temp dir");
     let criterion_home = tmp.path().join("criterion");
     let report = tmp.path().join("report.json");
-    // `{prefix}/triangle/triangle/{ds}/{algo}`: with this prefix the structure
-    // segment starts past byte 64, so all four cells truncate identically.
+    // `{prefix}/triangle/triangle/{ds}/{algo}` (the hash-index cell's `{ds}`
+    // follows its join order): with this prefix the structure segment starts
+    // past byte 64, so all four cells truncate identically.
     let prefix = "run-with-a-prefix-long-enough-to-push-the-structure-name-past-byte-64";
 
     let output = Command::new(kermit_bin())
@@ -63,7 +64,16 @@ fn sweep_whose_groups_share_a_criterion_directory_is_refused_before_timing() {
     let named: std::collections::BTreeSet<&str> =
         ["TreeTrie", "ColumnTrie", "HashTrie", "HashIndex"]
             .into_iter()
-            .filter(|ds| stderr.contains(&format!("/{ds}/")))
+            .filter(|ds| {
+                // The hash-index group leads its cell segment with the join
+                // order, `derived` under the default optimiser.
+                let segment = if *ds == "HashIndex" {
+                    format!("derived/{ds}")
+                } else {
+                    (*ds).to_string()
+                };
+                stderr.contains(&format!("{prefix}/triangle/triangle/{segment}/"))
+            })
             .collect();
     assert_eq!(
         named.len(),
