@@ -23,7 +23,7 @@ use {
         orders::{every_order, FixedJoinOrder, FixedOrder},
         shapes::{catalog_at, catalog_for, full_query, random_data, shapes, SEEDS},
     },
-    kermit::db::{build, execute, prepare, Catalog},
+    kermit::db::{build, execute, prepare, Catalog, Prepared},
     kermit_algos::{
         analyse, canonical_names, extract_accesses, rewrite_placeholders, BinaryHashJoin,
         CatalogStats, CostBasedOptimiser, HashTriejoin, JoinAlgo, JoinOrderOptimiser, JoinQuery,
@@ -473,21 +473,13 @@ fn a_forced_join_order_reaches_the_index_specs() {
             Box::new(LexicographicOptimiser),
             Box::new(FixedJoinOrder(order)),
         );
-        let prepared = prepare(
+        prepare(
             &catalog,
             &query,
             &planner,
             <HashIndexSip as Relation>::TRIE_LEVELS,
         )
-        .unwrap();
-        prepared
-            .indexes()
-            .iter()
-            .map(|spec| (spec.relation.clone(), spec.levels))
-            .collect::<Vec<_>>()
-    };
-    let owned = |pairs: [(&str, usize); 2]| -> Vec<(String, usize)> {
-        pairs.iter().map(|&(r, l)| (r.to_string(), l)).collect()
+        .unwrap()
     };
 
     let chain: Relations = vec![
@@ -495,20 +487,23 @@ fn a_forced_join_order_reaches_the_index_specs() {
         rel("r1", 2, vec![vec![1, 2]]),
     ];
     let text = "Q(X, Y, Z) :- r0(X, Y), r1(Y, Z).";
-    assert_eq!(
-        specs(&chain, text, vec![0, 1]),
-        owned([("r0", 0), ("r1", 1)])
-    );
-    assert_eq!(
-        specs(&chain, text, vec![1, 0]),
-        owned([("r1", 0), ("r0", 1)])
-    );
+    let r0_first = specs(&chain, text, vec![0, 1]);
+    assert_eq!(joined(&r0_first), [("r0", 0), ("r1", 1)]);
+    let r1_first = specs(&chain, text, vec![1, 0]);
+    assert_eq!(joined(&r1_first), [("r1", 0), ("r0", 1)]);
 
     let disconnected: Relations = vec![rel("r0", 1, vec![vec![0]]), rel("r1", 1, vec![vec![1]])];
-    assert_eq!(
-        specs(&disconnected, "Q(X, Z) :- r0(X), r1(Z).", vec![1, 0]),
-        owned([("r1", 0), ("r0", 0)])
-    );
+    let cross = specs(&disconnected, "Q(X, Z) :- r0(X), r1(Z).", vec![1, 0]);
+    assert_eq!(joined(&cross), [("r1", 0), ("r0", 0)]);
+}
+
+/// Each index spec's `(relation, levels)`, in index order.
+fn joined(prepared: &Prepared) -> Vec<(&str, usize)> {
+    prepared
+        .indexes()
+        .iter()
+        .map(|spec| (spec.relation.as_str(), spec.levels))
+        .collect()
 }
 
 /// The sorted rows of `query` over `catalog` on the hash index through the
