@@ -849,8 +849,11 @@ mod tests {
         assert_eq!(out.query.plan().variable_ordering, vec![0, 2, 1]);
     }
 
-    /// The spec's `q2` shape: the derived rule picks `hascreator` second
-    /// whatever the plan, so this order is reachable only when given.
+    /// The spec's `q2` shape (decision 2): after `knows` and `postcreator`,
+    /// `Cm` is the one variable left and the tie between the two comment atoms
+    /// always goes to `hascreator`, so the derived rule never yields
+    /// `[0, 3, 2, 1]` under any variable order and it is reachable only when
+    /// given.
     #[test]
     fn a_join_order_the_derived_rule_never_picks_is_planned_as_given() {
         let text = "Q(P1, P2, Cm, Po) :- knows(P1, P2), hascreator(Cm, P1), replyof(Cm, Po), \
@@ -863,6 +866,16 @@ mod tests {
             &[0, 3, 2, 1][..]
         );
         assert_eq!(derived_order(&accesses.query, &plan).atoms()[1], 1);
+        for variable_ordering in permutations(analyse(&accesses.query).num_vars) {
+            let plan = QueryPlan {
+                variable_ordering,
+            };
+            assert_ne!(
+                derived_order(&accesses.query, &plan).atoms(),
+                &[0, 3, 2, 1][..],
+                "{plan:?}"
+            );
+        }
 
         let out = planned_in_order(text, &variables, &[0, 3, 2, 1]);
         assert_eq!(relations_of(&out), vec![
