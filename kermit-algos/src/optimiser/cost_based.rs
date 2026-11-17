@@ -4,7 +4,8 @@ use {
     crate::{
         analysis::analyse,
         optimiser::{
-            CardinalityOptimiser, CatalogStats, QueryOptimiser, QueryPlan, StatisticsLevel,
+            estimate::AtomStats, CardinalityOptimiser, CatalogStats, QueryOptimiser, QueryPlan,
+            StatisticsLevel,
         },
     },
     kermit_parser::JoinQuery,
@@ -107,49 +108,6 @@ fn key_bits(keys: &[usize], num_vars: usize) -> Vec<Option<usize>> {
         bits[v] = Some(b);
     }
     bits
-}
-
-/// One body atom's statistics, as the estimate reads them.
-struct AtomStats {
-    tuples: f64,
-    /// Distinct values per column.
-    distinct: Vec<f64>,
-}
-
-impl AtomStats {
-    /// The statistics of relation `name`, with `arity` columns. Missing
-    /// statistics mean "assume large", as for [`CardinalityOptimiser`]; a
-    /// missing distinct count assumes the column is a key.
-    fn of(name: &str, arity: usize, stats: &CatalogStats) -> Self {
-        let tuples = stats.tuples(name).unwrap_or(usize::MAX) as f64;
-        let distinct = (0..arity)
-            .map(|column| stats.distinct(name, column).map_or(tuples, |d| d as f64))
-            .collect();
-        Self {
-            tuples,
-            distinct,
-        }
-    }
-
-    /// The size of the atom's projection onto `columns` (ascending,
-    /// non-empty): its tuples when they are all its columns, one column's
-    /// distinct count on its own, and otherwise the product of the
-    /// columns' distinct counts capped at the tuples, since no statistic
-    /// covers a multi-column projection (independent columns assumed). The
-    /// bound columns are any subset of the atom's columns.
-    fn projection_size(&self, columns: &[usize]) -> f64 {
-        if columns.len() == self.distinct.len() {
-            self.tuples
-        } else if let [column] = columns {
-            self.distinct[*column]
-        } else {
-            columns
-                .iter()
-                .map(|&column| self.distinct[column])
-                .product::<f64>()
-                .min(self.tuples)
-        }
-    }
 }
 
 /// `est(S)`: the System R estimate of how many keys LFTJ binds at the depth

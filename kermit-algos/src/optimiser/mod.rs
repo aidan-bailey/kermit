@@ -17,6 +17,7 @@
 
 mod cardinality;
 mod cost_based;
+mod estimate;
 mod lexicographic;
 mod ordering;
 mod plan;
