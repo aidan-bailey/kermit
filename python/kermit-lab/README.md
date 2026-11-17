@@ -213,6 +213,11 @@ the like-for-like pairs: DuckDB against kermit on `end_to_end`, Nemo against ker
 hold more than one row (two optimisers, several HashTrie Layouts, two benchmarks sharing a query
 name), so filter the frame first. `speedup_table` excludes engine rows.
 
+A `hash-index` join report carries the `join_order` axis (`derived` or `cost-based`, the binary
+hash join's join-order optimiser; no schema bump). `kl.load` keeps it as a column and back-fills
+`derived`, the order every earlier hash-index join ran, on `hash-index` join rows that lack it. A
+`bench ds` row joins nothing and has no axis, so it keeps NaN, as do the other structures' rows.
+
 The six structure figures (`scaling`, `bar_time`, `bar_space`, `tradeoff`, `dist` and `bar_queries`)
 draw kermit rows only: they name kermit's data structures, and a generic figure never puts an engine
 beside kermit on a metric that is not a like-for-like pair. Engines are drawn by `kl.engines()`, and
