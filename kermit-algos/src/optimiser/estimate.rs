@@ -52,7 +52,7 @@ impl AtomStats {
 /// The divisor of the System R join-size estimate: for each variable in
 /// `met`, the product of the distinct counts of every column it occupies
 /// except the smallest (containment of value sets), each clamped to at least
-/// 1. `distinct_of[v]` holds variable `v`'s column counts and is sorted in
+/// one. `distinct_of[v]` holds variable `v`'s column counts and is sorted in
 /// place. `met` lists each variable once, and each has at least one count.
 pub(super) fn containment_divisor(distinct_of: &mut [Vec<f64>], met: &[usize]) -> f64 {
     let mut denominator = 1.0;
