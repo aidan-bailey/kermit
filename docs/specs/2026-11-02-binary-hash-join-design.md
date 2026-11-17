@@ -76,6 +76,7 @@ the same optimisers and checked by the same tests.
 
    Accepted cost: the binary plan is only as good as a variable order chosen for WCOJ execution. A
    dedicated binary optimiser might choose better orders.
+   *Superseded in part (2026-11-17):* [`2026-11-17-binary-join-order-design.md`](2026-11-17-binary-join-order-design.md) adds a `JoinOrderOptimiser` beside `QueryOptimiser`; a variable order cannot encode a join order (LSQB `q2`), so the derived rule above is now one implementation, `DerivedJoinOrder`, and `--join-order cost-based` is the dedicated binary optimiser.
 3. **The join order travels in the executed query, not in the plan.** Under `ProbeKeys`,
    `plan_indexes` lists the executed body in join order, so the executor never re-derives it. The
    rule therefore lives in one place, and it can change later (for example, to read statistics)
