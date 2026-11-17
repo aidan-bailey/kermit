@@ -26,7 +26,7 @@ HashIndex<H: HashStrategy = SipHashStrategy> {
 
 `from_view(header, view)` reads a [`TupleView`](../../kermit-iters/src/tuple_view.rs) and copies the matching rows once, with `view.materialize()`: an exact-size buffer, in source order, which becomes the index's own `rows`. It then allocates `directory` and `next` and links every row from last to first, each prepended to its bucket's chain, so every chain ends in source order. That is three allocations (`rows`, `directory`, `next`) and none per input row. The build only reads the source, the catalog's flat area. There is one build and no BuildMode: `bench ds` and `bench run` time the same `from_view`. `insert` appends a row and links it at its chain's tail, and doubles the directory with a rehash once rows outnumber slots; it is for tests and `Relation::new` users and is not benchmarked.
 
-The key length is `header.levels()`. `kermit::db::prepare` plans an index under `TrieLevels::ProbeKeys`, which sets each spec's `levels` to the length of the key its atom is probed on (`0` for the join order's first atom). `bench ds` builds from a header with no query, whose `levels()` is the arity, so the index is keyed on every column.
+The key length is `header.levels()`. `kermit::db::prepare` plans an index under `TrieLevels::ProbeKeys`, which sets each spec's `levels` to the length of the key its atom is probed on (`0` for the join order's first atom; the order itself comes from the planner's `JoinOrderOptimiser`, `--join-order derived|cost-based`, see [`derived-join-order.md`](../optimisers/derived-join-order.md) and [`cost-based-join-order.md`](../optimisers/cost-based-join-order.md)). `bench ds` builds from a header with no query, whose `levels()` is the arity, so the index is keyed on every column.
 
 ## Invariants
 
@@ -53,7 +53,7 @@ Space is `8 · a · n` bytes of rows, `4 · slots` bytes of directory (at most `
 
 ## Worked micro-example
 
-The triangle `Q(A, B, C) :- R(A, B), S(B, C), T(A, C)` under the variable order `[A, B, C]` has the join order `R, S, T` (Free Join Example 2.2): `R` is scanned, `S` is probed on `B`, `T` on `(A, C)`. So `S` is an index of `key_len == 1` and `T` of `key_len == 2`. The illustration takes the identity hash `h(v) = v`, which is not one of kermit's hashers (they scatter the keys); the structure is the same.
+The triangle `Q(A, B, C) :- R(A, B), S(B, C), T(A, C)` under the variable order `[A, B, C]` has the derived join order `R, S, T` (Free Join Example 2.2; the order `--join-order derived` gives, the default under `--optimiser lexicographic` and `cardinality`, see [`derived-join-order.md`](../optimisers/derived-join-order.md); `--join-order cost-based` searches it from statistics instead, see [`cost-based-join-order.md`](../optimisers/cost-based-join-order.md)): `R` is scanned, `S` is probed on `B`, `T` on `(A, C)`. So `S` is an index of `key_len == 1` and `T` of `key_len == 2`. The illustration takes the identity hash `h(v) = v`, which is not one of kermit's hashers (they scatter the keys); the structure is the same.
 
 `S(B, C) = {(2, 3), (2, 4), (3, 4)}`, keyed on `B`. Three rows, so 4 slots (the top two bits of the Fibonacci product): key `(2)` falls in bucket 0 and key `(3)` in bucket 2.
 
