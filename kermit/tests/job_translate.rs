@@ -30,6 +30,10 @@
 
 use {
     kermit::db::validate_query,
+    kermit_algos::{
+        extract_accesses, rewrite_placeholders, CatalogStats, CostBasedJoinOrder,
+        LexicographicOptimiser, QueryOptimiser,
+    },
     kermit_bench::{cache::download_verified, BenchError},
     kermit_ds::RelationHeader,
     kermit_generate::job::{
@@ -226,6 +230,50 @@ fn pinned_templates_give_the_golden_counts() {
             .collect::<Vec<_>>()
             .join(" ")
     );
+}
+
+/// Every rule of every template is joined by `CostBasedJoinOrder`'s search, not
+/// its derived fallback: `search` returns `Some` at the default budget. A rule
+/// is read as `prepare` reads it (each `_` a fresh variable, then one access
+/// per atom), and the reached sets depend on which atoms share a variable, not
+/// on the statistics. Template 29, with 17 atoms and 13,248 reached sets of
+/// the 16,384 the budget allows, is the nearest to it. JOB is committed as a
+/// `generator:` block without query text, so the committed-YAML pin
+/// (`kermit-algos/tests/cost_based_watdiv_plans.rs`) cannot see it. Skips as
+/// its siblings do when the first fetch cannot connect.
+#[test]
+#[cfg_attr(miri, ignore = "miri does not support network access")]
+fn every_job_template_fits_the_join_order_budget() {
+    let Some(queries) = pinned_queries() else {
+        return;
+    };
+    let Translated {
+        plans,
+        problems,
+    } = translate(queries);
+    assert_no_problems(&problems);
+
+    let search = CostBasedJoinOrder::default();
+    let mut rules = 0;
+    for (template, plan) in &plans {
+        for rule in &plan.rules {
+            let parsed: JoinQuery = rule
+                .datalog
+                .parse()
+                .unwrap_or_else(|error| panic!("{}: `{}`: {error}", rule.query, rule.datalog));
+            let accesses = extract_accesses(&rewrite_placeholders(parsed))
+                .unwrap_or_else(|error| panic!("{}: {error:?}", rule.query));
+            let stats = CatalogStats::default();
+            let plan = LexicographicOptimiser.plan(&accesses.query, &stats);
+            assert!(
+                search.search(&accesses.query, &plan, &stats).is_some(),
+                "template {template}, query {}: the join-order search falls back",
+                rule.query
+            );
+            rules += 1;
+        }
+    }
+    assert_eq!(rules, RULES, "rules searched");
 }
 
 /// Template 12 reads `company_name` with `country_code = '[us]'` in 12a and 12c
