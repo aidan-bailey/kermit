@@ -232,6 +232,7 @@ mod tests {
             probe_plan::probe_plan,
         },
     };
+
     /// `a` and `b` agree to a relative 1e-9 (est goes through `ln` and `exp`).
     fn close(a: f64, b: f64) -> bool { (a - b).abs() <= 1e-9 * a.abs().max(b.abs()) }
 
