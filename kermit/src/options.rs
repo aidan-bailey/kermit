@@ -8,7 +8,7 @@ use {
     crate::IndexStructureSelector,
     clap::{Args, ValueEnum},
     kermit::engine::EngineKind,
-    kermit_algos::{JoinOrdering, Optimiser, Planner, QueryOptimiser},
+    kermit_algos::{JoinOrdering, Optimiser, Planner},
     kermit_ds::{
         ChildCapacity, ColumnTrieBuildMode, ExpansionPolicy, HashTrieBuildMode, HashTrieConfig,
         IndexStructure, LevelPolicy, LoadFactor, PruningPolicy, RootCapacity, SeekStrategy,

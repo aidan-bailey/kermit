@@ -25,7 +25,7 @@ use {
         db::{Catalog, Prepared},
         engine::{Engine, EngineKind},
     },
-    kermit_algos::{IndexSpec, INDEX_ID_PREFIX},
+    kermit_algos::{IndexSpec, JoinOrdering, INDEX_ID_PREFIX},
     kermit_bench::BenchmarkDefinition,
     std::{
         collections::{hash_map::Entry, BTreeMap, HashMap},
@@ -51,13 +51,16 @@ impl SweepCell {
         }
     }
 
-    /// The Criterion group's last segments, which are also the cell's label
-    /// in messages: `{ds}/{algo}` (`execution_segment`), or the engine's label.
-    pub(crate) fn group_segment(self) -> String {
-        match self {
+    /// The Criterion group's last segments: `{ds}/{algo}`
+    /// (`execution_segment`), or the engine's label. The hash-index cell,
+    /// the one cell prepared under `TrieLevels::ProbeKeys`, leads its
+    /// segment with the `join_order` that ran (`with_join_order`).
+    pub(crate) fn group_segment(self, join_order: JoinOrdering) -> String {
+        let segment = match self {
             | Self::Kermit(execution) => execution_segment(execution),
             | Self::Engine(choice) => choice.label(),
-        }
+        };
+        with_join_order(segment, self.trie_levels(), join_order)
     }
 
     /// Whether the cell measures `metric`, as `Cell::supports` answers for the
@@ -200,8 +203,9 @@ pub(crate) struct RunSettings<'a> {
     /// (`{prefix}/{workload}/{query}/{ds}/{algo}`), from `--name` or the
     /// subcommand's default.
     pub prefix: &'a str,
-    /// `--optimiser`, for the report's `optimiser` axis. The queries were
-    /// planned when the workload was prepared, so nothing here plans.
+    /// `--optimiser` and `--join-order`, for the report's `optimiser` and
+    /// `join_order` axes. The queries were planned when the workload was
+    /// prepared, so nothing here plans.
     pub planner: PlannerArgs,
     pub metrics: &'a [Metric],
     /// K in the `end_to_end` metric's `T = build + K × query`.
@@ -414,7 +418,11 @@ fn run_benchmark<C: Cell>(
     // `target/criterion/{group}` names embed it).
     let label = cell.label();
     let cell_axes = cell.axes();
-    let group_segment = cell.group_segment();
+    let group_segment = with_join_order(
+        cell.group_segment(),
+        cell.trie_levels(),
+        planner.join_ordering(),
+    );
 
     // A metric the cell cannot measure is not requested of it.
     let supported: Vec<Metric> = metrics
@@ -475,6 +483,12 @@ fn run_benchmark<C: Cell>(
             MetadataLine::new("query", &query_def.name),
         ];
         metadata.extend(cell.metadata());
+        if prepared.trie_levels() == kermit_ds::TrieLevels::ProbeKeys {
+            metadata.push(MetadataLine::new(
+                "join order",
+                planner.join_ordering().axis_value(),
+            ));
+        }
         metadata.push(MetadataLine::new("allocator", crate::ALLOCATOR));
         if C::PER_INDEX_BYTES {
             for (position, ((spec, &rows), &bytes)) in prepared
@@ -663,6 +677,12 @@ fn run_benchmark<C: Cell>(
         }
         axes.extend(cell_axes.clone());
         axes.extend(subject_axes);
+        if prepared.trie_levels() == kermit_ds::TrieLevels::ProbeKeys {
+            axes.insert(
+                "join_order".to_string(),
+                serde_json::json!(planner.join_ordering().axis_value()),
+            );
+        }
         if verified {
             axes.insert("verified".to_string(), serde_json::json!(true));
         }
@@ -760,6 +780,24 @@ fn check_group_directories_distinct(
     Ok(())
 }
 
+/// `segment` led by the join order that ran, `{derived|cost-based}/{segment}`,
+/// when `levels` is `TrieLevels::ProbeKeys` (the hash-index cell, the only
+/// one the join order reaches), else `segment` unchanged. Leading rather than
+/// trailing keeps the join order inside the 64 bytes Criterion keeps of each
+/// directory name, so two runs under one `--name` that differ only in
+/// `--join-order` do not overwrite each other. `run_benchmark` and
+/// [`SweepCell::group_segment`] both name groups through it, so the clash
+/// check names the groups the runner writes.
+fn with_join_order(
+    segment: String, levels: kermit_ds::TrieLevels, join_order: JoinOrdering,
+) -> String {
+    if levels == kermit_ds::TrieLevels::ProbeKeys {
+        format!("{}/{segment}", join_order.axis_value())
+    } else {
+        segment
+    }
+}
+
 /// The Criterion group under which one query of one cell is measured:
 /// `{prefix}/{workload}/{query}/{segment}`, where the segment is the cell's
 /// own (`{ds}/{algo}` for a kermit cell).
@@ -769,22 +807,25 @@ fn group_with_segment(prefix: &str, workload: &str, query: &str, segment: &str) 
 
 /// [`group_with_segment`] for a [`SweepCell`], which is how the sweep's clash
 /// check names the groups before any cell runs: `{ds}/{algo}` for a kermit
-/// cell, the engine's label for an engine.
-fn criterion_group_name(prefix: &str, workload: &str, query: &str, cell: SweepCell) -> String {
-    group_with_segment(prefix, workload, query, &cell.group_segment())
+/// cell (led by the join order for the hash index), the engine's label for an
+/// engine.
+fn criterion_group_name(
+    prefix: &str, workload: &str, query: &str, cell: SweepCell, join_order: JoinOrdering,
+) -> String {
+    group_with_segment(prefix, workload, query, &cell.group_segment(join_order))
 }
 
 /// The Criterion groups one query writes across `cells` when `metrics` are
 /// requested: a cell that measures none of the timed ones writes none.
 fn query_groups<'a>(
     prefix: &'a str, workload: &'a str, query: &'a str, cells: &'a [SweepCell],
-    metrics: &'a [Metric],
+    metrics: &'a [Metric], join_order: JoinOrdering,
 ) -> impl Iterator<Item = String> + 'a {
     cells
         .iter()
         .copied()
         .filter(move |cell| cell.writes_group(metrics))
-        .map(move |cell| criterion_group_name(prefix, workload, query, cell))
+        .map(move |cell| criterion_group_name(prefix, workload, query, cell, join_order))
 }
 
 /// Refuses a `bench run` sweep in which two (benchmark, query, cell) groups
@@ -797,7 +838,7 @@ fn query_groups<'a>(
 /// only if it supports a requested timed metric.
 pub(crate) fn check_sweep_group_directories(
     prefix: &str, benchmarks: &[BenchmarkDefinition], query_filter: Option<&str>,
-    cells: &[SweepCell], metrics: &[Metric],
+    cells: &[SweepCell], metrics: &[Metric], join_order: JoinOrdering,
 ) -> anyhow::Result<()> {
     check_group_directories_distinct(benchmarks.iter().flat_map(|benchmark| {
         benchmark
@@ -805,7 +846,14 @@ pub(crate) fn check_sweep_group_directories(
             .iter()
             .filter(move |query| query_filter.is_none_or(|name| query.name == name))
             .flat_map(move |query| {
-                query_groups(prefix, &benchmark.name, &query.name, cells, metrics)
+                query_groups(
+                    prefix,
+                    &benchmark.name,
+                    &query.name,
+                    cells,
+                    metrics,
+                    join_order,
+                )
             })
     }))
 }
@@ -814,13 +862,18 @@ pub(crate) fn check_sweep_group_directories(
 /// workload's queries over its kermit cell and its engines.
 pub(crate) fn check_join_group_directories(
     prefix: &str, workload: &Workload, cells: &[SweepCell], metrics: &[Metric],
+    join_order: JoinOrdering,
 ) -> anyhow::Result<()> {
-    check_group_directories_distinct(
-        workload
-            .queries
-            .iter()
-            .flat_map(|query| query_groups(prefix, &workload.name, &query.name, cells, metrics)),
-    )
+    check_group_directories_distinct(workload.queries.iter().flat_map(|query| {
+        query_groups(
+            prefix,
+            &workload.name,
+            &query.name,
+            cells,
+            metrics,
+            join_order,
+        )
+    }))
 }
 
 /// Expands the `-i` / `-a` selectors into the valid execution cells.
@@ -963,7 +1016,7 @@ mod tests {
             DsChoices::default(),
         ));
         assert_eq!(
-            criterion_group_name("run", "triangle", "q0000", cell),
+            criterion_group_name("run", "triangle", "q0000", cell, JoinOrdering::Derived),
             "run/triangle/q0000/ColumnTrie/LeapfrogTriejoin"
         );
         let cell = SweepCell::Kermit(Execution::for_structure(
@@ -971,7 +1024,7 @@ mod tests {
             DsChoices::default(),
         ));
         assert_eq!(
-            criterion_group_name("join", "adhoc", "q", cell),
+            criterion_group_name("join", "adhoc", "q", cell, JoinOrdering::Derived),
             "join/adhoc/q/HashTrie/HashTriejoin"
         );
     }
@@ -997,18 +1050,110 @@ mod tests {
         ))
     }
 
+    fn hash_index() -> SweepCell {
+        SweepCell::Kermit(Execution::for_structure(
+            kermit_ds::IndexStructure::HashIndex,
+            DsChoices::default(),
+        ))
+    }
+
+    #[test]
+    fn the_hash_index_group_leads_with_the_join_order() {
+        assert_eq!(
+            criterion_group_name(
+                "run",
+                "triangle",
+                "q0000",
+                hash_index(),
+                JoinOrdering::Derived
+            ),
+            "run/triangle/q0000/derived/HashIndex/BinaryHashJoin"
+        );
+        assert_eq!(
+            criterion_group_name(
+                "run",
+                "triangle",
+                "q0000",
+                hash_index(),
+                JoinOrdering::CostBased
+            ),
+            "run/triangle/q0000/cost-based/HashIndex/BinaryHashJoin"
+        );
+        assert_eq!(
+            hash_index().group_segment(JoinOrdering::CostBased),
+            "cost-based/HashIndex/BinaryHashJoin"
+        );
+        let column_trie = SweepCell::Kermit(Execution::for_structure(
+            kermit_ds::IndexStructure::ColumnTrie,
+            DsChoices::default(),
+        ));
+        let hash_trie = SweepCell::Kermit(Execution::for_structure(
+            kermit_ds::IndexStructure::HashTrie,
+            DsChoices::default(),
+        ));
+        for cell in [tree_trie(), column_trie, hash_trie, duckdb(4), nemo()] {
+            let derived = cell.group_segment(JoinOrdering::Derived);
+            assert_eq!(derived, cell.group_segment(JoinOrdering::CostBased));
+            assert!(
+                !derived.starts_with("derived/") && !derived.starts_with("cost-based/"),
+                "{derived}"
+            );
+        }
+        assert_eq!(
+            query_groups(
+                "run",
+                "triangle",
+                "triangle",
+                &[hash_index()],
+                &[Metric::Build],
+                JoinOrdering::CostBased
+            )
+            .collect::<Vec<_>>(),
+            ["run/triangle/triangle/cost-based/HashIndex/BinaryHashJoin"]
+        );
+    }
+
+    #[test]
+    fn the_join_order_prefix_follows_the_trie_levels_not_the_structure_name() {
+        assert_eq!(
+            with_join_order(
+                "x".to_string(),
+                kermit_ds::TrieLevels::ProbeKeys,
+                JoinOrdering::Derived
+            ),
+            "derived/x"
+        );
+        for levels in [kermit_ds::TrieLevels::All, kermit_ds::TrieLevels::JoinKeys] {
+            for join_order in [JoinOrdering::Derived, JoinOrdering::CostBased] {
+                assert_eq!(with_join_order("x".to_string(), levels, join_order), "x");
+            }
+        }
+    }
+
     #[test]
     fn a_group_name_ends_in_the_cells_segment() {
         assert_eq!(
-            criterion_group_name("run", "triangle", "triangle", tree_trie()),
+            criterion_group_name(
+                "run",
+                "triangle",
+                "triangle",
+                tree_trie(),
+                JoinOrdering::Derived
+            ),
             "run/triangle/triangle/TreeTrie/LeapfrogTriejoin"
         );
         assert_eq!(
-            criterion_group_name("run", "triangle", "triangle", duckdb(4)),
+            criterion_group_name(
+                "run",
+                "triangle",
+                "triangle",
+                duckdb(4),
+                JoinOrdering::Derived
+            ),
             "run/triangle/triangle/duckdb-t4"
         );
         assert_eq!(
-            criterion_group_name("run", "triangle", "triangle", nemo()),
+            criterion_group_name("run", "triangle", "triangle", nemo(), JoinOrdering::Derived),
             "run/triangle/triangle/nemo"
         );
     }
@@ -1022,7 +1167,15 @@ mod tests {
         let groups = |cells: &[SweepCell]| {
             cells
                 .iter()
-                .map(|&cell| criterion_group_name(&prefix, "triangle", "triangle", cell))
+                .map(|&cell| {
+                    criterion_group_name(
+                        &prefix,
+                        "triangle",
+                        "triangle",
+                        cell,
+                        JoinOrdering::Derived,
+                    )
+                })
                 .collect::<Vec<_>>()
         };
         let clash = check_group_directories_distinct(groups(&[duckdb(1), nemo()]))
@@ -1039,7 +1192,15 @@ mod tests {
     #[test]
     fn a_cell_writes_a_group_only_for_a_timed_metric_it_supports() {
         let groups = |cells: &[SweepCell], metrics: &[Metric]| {
-            query_groups("run", "triangle", "triangle", cells, metrics).collect::<Vec<_>>()
+            query_groups(
+                "run",
+                "triangle",
+                "triangle",
+                cells,
+                metrics,
+                JoinOrdering::Derived,
+            )
+            .collect::<Vec<_>>()
         };
         let cells = [tree_trie(), duckdb(1), nemo()];
         assert_eq!(groups(&cells, &[Metric::Iteration]), [
@@ -1071,18 +1232,44 @@ mod tests {
         // 64.
         let prefix = "join-with-a-prefix-long-enough-to-push-the-segment-past-byte-64";
         let cells = [tree_trie(), duckdb(1), nemo()];
-        let clash = check_join_group_directories(prefix, &workload, &cells, &[Metric::Build])
-            .unwrap_err()
-            .to_string();
+        let clash = check_join_group_directories(
+            prefix,
+            &workload,
+            &cells,
+            &[Metric::Build],
+            JoinOrdering::Derived,
+        )
+        .unwrap_err()
+        .to_string();
         assert!(clash.contains("/TreeTrie/LeapfrogTriejoin"), "{clash}");
         assert!(clash.contains("/duckdb-t1"), "{clash}");
         // Nemo measures no `iteration`, so only the other two clash.
-        let clash = check_join_group_directories(prefix, &workload, &cells, &[Metric::Iteration])
-            .unwrap_err()
-            .to_string();
+        let clash = check_join_group_directories(
+            prefix,
+            &workload,
+            &cells,
+            &[Metric::Iteration],
+            JoinOrdering::Derived,
+        )
+        .unwrap_err()
+        .to_string();
         assert!(!clash.contains("/nemo"), "{clash}");
-        check_join_group_directories(prefix, &workload, &cells, &[Metric::Space]).unwrap();
-        check_join_group_directories("join", &workload, &cells, &[Metric::Build]).unwrap();
+        check_join_group_directories(
+            prefix,
+            &workload,
+            &cells,
+            &[Metric::Space],
+            JoinOrdering::Derived,
+        )
+        .unwrap();
+        check_join_group_directories(
+            "join",
+            &workload,
+            &cells,
+            &[Metric::Build],
+            JoinOrdering::Derived,
+        )
+        .unwrap();
     }
 
     /// Runs `queries` (name, Datalog) of a workload named `demo` over one

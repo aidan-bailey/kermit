@@ -892,7 +892,13 @@ fn run_bench_join(
         .collect();
     let prefix = bench_args.name.as_deref().unwrap_or(DEFAULT_JOIN_GROUP);
     if metrics.iter().any(|metric| metric.is_timed()) {
-        check_join_group_directories(prefix, &workload.workload, &cells, metrics)?;
+        check_join_group_directories(
+            prefix,
+            &workload.workload,
+            &cells,
+            metrics,
+            query_args.planner.join_ordering(),
+        )?;
     }
 
     if let Some(path) = &output {
@@ -1047,7 +1053,14 @@ fn run_bench_run_command(
     // through no Criterion function, `materialize` included) write no
     // Criterion group, so nothing can collide.
     if !single_run && metrics.iter().any(|metric| metric.is_timed()) {
-        check_sweep_group_directories(prefix, &materialized, query.as_deref(), &cells, &metrics)?;
+        check_sweep_group_directories(
+            prefix,
+            &materialized,
+            query.as_deref(),
+            &cells,
+            &metrics,
+            planner.join_ordering(),
+        )?;
     }
 
     // Opened before the loop so every finished query is on disk before the
@@ -1073,7 +1086,7 @@ fn run_bench_run_command(
                         "bench {kind} failed on benchmark '{}' cell {}; partial report retained \
                          at {}",
                         benchmark.name,
-                        cell.group_segment(),
+                        cell.group_segment(planner.join_ordering()),
                         sink.path().display()
                     )
                 },

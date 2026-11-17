@@ -63,7 +63,7 @@ fn sweep_whose_groups_share_a_criterion_directory_is_refused_before_timing() {
     let named: std::collections::BTreeSet<&str> =
         ["TreeTrie", "ColumnTrie", "HashTrie", "HashIndex"]
             .into_iter()
-            .filter(|ds| stderr.contains(&format!("{prefix}/triangle/triangle/{ds}/")))
+            .filter(|ds| stderr.contains(&format!("/{ds}/")))
             .collect();
     assert_eq!(
         named.len(),
