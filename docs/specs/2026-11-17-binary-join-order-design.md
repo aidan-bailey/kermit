@@ -128,6 +128,13 @@ overstates the gap it measures.
    variable search's default. Past it, or past 64 atoms, the order is `DerivedJoinOrder`'s. The
    variable search falls back to `cardinality` the same way and records nothing; this design keeps
    that precedent, documents the gap, and pins that no committed query reaches it.
+   *Answered in drafting (owner, 2026-11-17):* reports stay silent, but the fallback is visible to
+   tests: `CostBasedJoinOrder::search` returns `None` past the budget or past 64 atoms, and
+   `join_order` falls back on `None`. The pins cover every committed YAML that lists its queries
+   (`kermit-algos/tests/cost_based_watdiv_plans.rs`), JOB's 33 templates
+   (`kermit/tests/job_translate.rs`, over its pinned query files) and LSQB's four rules
+   (`kermit/tests/lsqb_generate.rs`, over the vendored example), since JOB and LSQB are committed
+   as `generator:` blocks without query text.
 10. **`JoinOrder` carries only the atom order.** Each atom's key (its variables bound by earlier
     atoms) and V′ follow from the order mechanically, so index planning keeps computing them and no
     optimiser can state a wrong key. Within an atom, new variables are listed in the variable plan's
@@ -213,12 +220,17 @@ pub struct CostBasedJoinOrder { pub state_budget: usize }   // default: 2¹⁴
   divided, for each variable, by the distinct counts of every column it occupies within S except the
   smallest. For a pair this is Selinger's 1/max(d₁, d₂). Atoms outside S do not count. An empty
   access gives 0; distinct counts are clamped to at least 1 in the denominator; missing statistics
-  are "assume large", as `AtomStats::of` treats them.
+  are "assume large", as `AtomStats::of` treats them. *Answered in drafting (owner, 2026-11-17):*
+  est(S) is computed in log space, ln est(S) = Σ ln tᵢ − ln divisor, then `exp`, through a log-form
+  twin of `containment_divisor` in `estimate.rs`, because the product of whole relation sizes
+  overflows `f64` on large queries (45 atoms of 10⁷ rows) and every large prefix would then cost the
+  same. The model is unchanged, and the variable search keeps its linear form.
 - **Search:** a forward dynamic programme, layer k holding every reached k-atom set with its cheapest
   order and cost Σ est over its prefixes. est(S) depends only on S, so the search is exact for the
   model. est(S) is computed once per set. Ties go to the lexicographically smaller sequence of body
   indices.
-- **Fallback:** past `state_budget` reached sets, or past 64 atoms, `derived_order(query, plan)`.
+- **Fallback:** past `state_budget` reached sets, or past 64 atoms, `derived_order(query, plan)`;
+  `search` returns `None` there (decision 9).
 - **Complexity:** O(states × (n + n·a)) for n atoms of arity at most a. Across the 149,107 committed
   and pilot queries the most reached sets is 13,248 (JOB template 29, 17 atoms); WatDiv reaches at
   most 2,310, JOB template 28 2,032, LSQB 284 (`q3`).
@@ -289,6 +301,14 @@ covers the join-order optimiser. All of it stays untimed, once per query and tri
   (`kermit/src/bench/run.rs:637`). Rows of other cells and engine rows omit it. The same rows, and
   only they, get a `join order` metadata line beside `optimiser` on stderr. Schema stays at v8;
   `docs/specs/bench-report-schema.md` lists the axis.
+- **Criterion group.** *Answered in drafting (owner, 2026-11-17):* the Criterion group of a cell
+  planned under `ProbeKeys` ends with the resolved join order,
+  `{prefix}/{workload}/{query}/hash-index/binary-hash-join/{derived|cost-based}`, in the run and
+  in the clash checks alike, so two runs under one `--name` that differ only in `--join-order`
+  write separate `target/criterion/…` directories. The bare value goes last because Criterion
+  keeps a group name's first 64 bytes, and the two values differ in their first letter. The cell's
+  label in messages stays `hash-index/binary-hash-join`. `--optimiser` keeps needing its own
+  `--name`.
 - **kermit-lab.** `("join_order", "HashIndex"): "derived"` in the per-structure defaults
   (`python/kermit-lab/kermit_lab/defaults.py`): every hash-index row before this change ran the
   derived order. No `AXIS_PHASES` entry: the join order changes the index specs as well as the join,
@@ -303,7 +323,7 @@ covers the join-order optimiser. All of it stays untimed, once per query and tri
 | `optimiser/join_order/mod.rs` (unit) | `JoinOrder::validate` refuses a repeat, a gap and an out-of-range index. `JoinOrdering` axis values match clap's. |
 | `optimiser/planner.rs` (unit) | `Planner::new(CostBasedOptimiser)` plans with `CostBasedJoinOrder`, `new(LexicographicOptimiser)` with `DerivedJoinOrder`; `with_join_order` overrides; `required_statistics` is the larger level. |
 | `index_plan.rs` (unit) | The six existing tests unchanged. `plan_indexes_with_join_order` under every permutation of every suite shape: keys lead the columns, each spec's `levels` is its key length, the plan validates, and `DerivedJoinOrder`'s order reproduces `plan_indexes`. A non-permutation panics. |
-| `kermit-algos/tests/cost_based_watdiv_plans.rs` | Unchanged and passing (the estimator move). A new `every_committed_query_fits_the_join_order_budget` over the committed YAMLs. |
+| `kermit-algos/tests/cost_based_watdiv_plans.rs` | Unchanged and passing (the estimator move). A new `every_committed_query_fits_the_join_order_budget` over every committed YAML that lists its queries, through `CostBasedJoinOrder::search`. JOB's 33 templates (`kermit/tests/job_translate.rs`) and LSQB's four rules (`kermit/tests/lsqb_generate.rs`) pinned the same way (decision 9). |
 | `kermit/src/db/lifecycle.rs` (unit) | Under `ProbeKeys` with `cost-based`, the executed body follows `CostBasedJoinOrder`; with `with_join_order(…, DerivedJoinOrder)`, the derived order. Under `All` and `JoinKeys` a spy records no `join_order` call. |
 | `kermit/tests/join_tests.rs` | The existing `HashIndexSip` / `HashIndexFx` × `BinaryHashJoin` × `CostBasedOptimiser` invocations now run the search. Two test-only optimisers (each `Default`, overriding only `default_join_ordering`): `cost-based` with `derived`, and `lexicographic` with `cost-based`, each × both hasher aliases. |
 | `kermit/tests/all_orders.rs` | A test-only `FixedJoinOrder` forces every permutation of each shape's atoms on the hash-index cell, cross-product orders included, against the nested-loop oracle. |
@@ -385,5 +405,6 @@ covers the join-order optimiser. All of it stays untimed, once per query and tri
 - CLAUDE.md: the Key Trait Hierarchy (`QueryOptimiser`, `Planner`, a `JoinOrderOptimiser` entry),
   the index-planning gotcha (`join_order.rs` is now `probe_plan.rs`, and the order comes from the
   planner), a short "Adding a join-order optimiser" recipe beside "Adding a new query optimiser", a
-  Build Commands example (`--join-order`), the `join_order` axis in the bench-report gotcha.
+  Build Commands example (`--join-order`), the `join_order` axis in the bench-report gotcha, and the
+  hash-index Criterion group's join-order segment in the bench `--name` semantics gotcha.
 - `ARCHITECTURE.md`: the planning section.
