@@ -48,6 +48,7 @@ _AXIS_STR_KEYS: tuple[str, ...] = (
     "benchmark",
     "relation_path",
     "plan",
+    "join_order",
 )
 _AXIS_INT_KEYS: tuple[str, ...] = (
     "tuples",

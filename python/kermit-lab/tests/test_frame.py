@@ -375,3 +375,15 @@ def test_plan_and_answer_rows_are_typed_columns(fixture_values_tree):
     assert set(df["plan"]) == {"X, Y, Z"}
     assert str(df["answer_rows"].dtype) == "Int64"
     assert set(df["answer_rows"]) == {3}
+
+
+def test_join_order_axis_survives_load(fixture_values_tree):
+    for path in fixture_values_tree["paths"]:
+        reports = json.loads(path.read_text())
+        for report in reports:
+            report["axes"]["join_order"] = "cost-based"
+        path.write_text(json.dumps(reports))
+    df = load(fixture_values_tree["paths"], fixture_values_tree["criterion_root"])
+    assert "join_order" in df.columns
+    assert set(df["join_order"].dropna().unique()) == {"cost-based"}
+    assert df["join_order"].notna().all()
