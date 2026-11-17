@@ -230,25 +230,23 @@ mod tests {
 
     #[test]
     fn the_planner_requires_the_larger_statistics_level() {
-        let planner = |optimiser: Box<dyn QueryOptimiser>,
-                       join_order: Box<dyn JoinOrderOptimiser>| {
-            Planner::with_join_order(optimiser, join_order).required_statistics()
-        };
+        let needs_columns =
+            Planner::with_join_order(Box::new(NeedsColumns), Box::new(DerivedJoinOrder));
         assert_eq!(
-            planner(Box::new(NeedsColumns), Box::new(DerivedJoinOrder)),
+            needs_columns.required_statistics(),
             StatisticsLevel::ColumnDistinct
         );
+        let searched = Planner::with_join_order(
+            Box::new(LexicographicOptimiser),
+            Box::new(CostBasedJoinOrder::default()),
+        );
         assert_eq!(
-            planner(
-                Box::new(LexicographicOptimiser),
-                Box::new(CostBasedJoinOrder::default())
-            ),
+            searched.required_statistics(),
             StatisticsLevel::ColumnDistinct
         );
-        assert_eq!(
-            planner(Box::new(LexicographicOptimiser), Box::new(DerivedJoinOrder)),
-            StatisticsLevel::TupleCounts
-        );
+        let counts =
+            Planner::with_join_order(Box::new(LexicographicOptimiser), Box::new(DerivedJoinOrder));
+        assert_eq!(counts.required_statistics(), StatisticsLevel::TupleCounts);
     }
 
     #[test]
