@@ -301,14 +301,16 @@ covers the join-order optimiser. All of it stays untimed, once per query and tri
   (`kermit/src/bench/run.rs:637`). Rows of other cells and engine rows omit it. The same rows, and
   only they, get a `join order` metadata line beside `optimiser` on stderr. Schema stays at v8;
   `docs/specs/bench-report-schema.md` lists the axis.
-- **Criterion group.** *Answered in drafting (owner, 2026-11-17):* the Criterion group of a cell
-  planned under `ProbeKeys` ends with the resolved join order,
-  `{prefix}/{workload}/{query}/HashIndex/BinaryHashJoin/{derived|cost-based}`, in the run and
+- **Criterion group.** *Answered in drafting (owner, 2026-11-17):* the cell segment of a cell
+  planned under `ProbeKeys` begins with the resolved join order,
+  `{prefix}/{workload}/{query}/{derived|cost-based}/HashIndex/BinaryHashJoin`, in the run and
   in the clash checks alike, so two runs under one `--name` that differ only in `--join-order`
-  write separate `target/criterion/…` directories. The bare value goes last because Criterion
-  keeps a group name's first 64 bytes, and the two values differ in their first letter. The cell's
-  label in messages stays `HashIndex/BinaryHashJoin`. `--optimiser` keeps needing its own
-  `--name`.
+  write separate `target/criterion/…` directories. The order goes first in the segment because
+  Criterion keeps a group name's first 64 bytes: there it survives whenever the cells themselves
+  are told apart (`{prefix}/{workload}/{query}/` under 64 bytes, which every multi-cell sweep's
+  clash check already needs), where at the end of the segment it survived only up to 37 bytes
+  (seams review, owner's second answer). The cell's label in messages stays
+  `HashIndex/BinaryHashJoin`. `--optimiser` keeps needing its own `--name`.
 - **kermit-lab.** `("join_order", "HashIndex"): "derived"` in the per-structure defaults
   (`python/kermit-lab/kermit_lab/defaults.py`): every hash-index row before this change ran the
   derived order. No `AXIS_PHASES` entry: the join order changes the index specs as well as the join,
