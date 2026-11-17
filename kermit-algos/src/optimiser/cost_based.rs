@@ -94,10 +94,12 @@ impl QueryOptimiser for CostBasedOptimiser {
 
 /// The one-variable set `{b}`, `b` a variable's bit (see [`key_bits`]). Sets
 /// of variables are `u64` bitmasks.
-fn bit(b: usize) -> u64 { 1 << b }
+/// The join-order search (`join_order/cost_based.rs`) uses it for sets of
+/// atoms.
+pub(super) fn bit(b: usize) -> u64 { 1 << b }
 
 /// Whether `set` holds the variable whose bit is `b`.
-fn contains(set: u64, b: usize) -> bool { set & bit(b) != 0 }
+pub(super) fn contains(set: u64, b: usize) -> bool { set & bit(b) != 0 }
 
 /// The bits the search gives the join keys: `keys[b]` (a canonical variable)
 /// is bit `b`, in canonical order, and every other variable has none. So a
@@ -222,22 +224,49 @@ fn cheapest_order(model: &CostModel<'_>, keys: &[usize], budget: usize) -> Optio
     if keys.len() > 64 {
         return None;
     }
+    layered_search(
+        keys.len(),
+        budget,
+        move |bound| {
+            (0..keys.len())
+                .filter(move |&b| !contains(bound, b))
+                .map(move |b| (b, keys[b]))
+        },
+        |bound| model.estimate(bound),
+    )
+}
+
+/// The cheapest order through `layers` layers of sets, by the forward dynamic
+/// programme of `cheapest_order` (over sets of join keys) and of
+/// `CostBasedJoinOrder::search` (`join_order/cost_based.rs`, over sets of
+/// atoms), which share this loop and so `Partial`'s tie-break. Layer k holds
+/// the k-element sets reached, each with its cheapest order. `extensions(set)`
+/// lists the ways `set` grows as `(bit, item)`: the bit the new element has in
+/// a set, and the item the order records for it. `estimate_of(set)` is est of
+/// a set, one term of the cost of every order through it. Ties go to the
+/// lexicographically smaller order.
+///
+/// `None` once more than `budget` sets have been reached, and when a layer
+/// has no extension (no order completes).
+pub(super) fn layered_search<I: Iterator<Item = (usize, usize)>>(
+    layers: usize, budget: usize, extensions: impl Fn(u64) -> I, estimate_of: impl Fn(u64) -> f64,
+) -> Option<Vec<usize>> {
     let mut layer = HashMap::from([(0u64, Partial {
         cost: 0.0,
         order: Vec::new(),
     })]);
     let mut reached = 0usize;
-    for _ in 0..keys.len() {
+    for _ in 0..layers {
         let mut next: HashMap<u64, Partial> = HashMap::new();
         let mut estimates: HashMap<u64, f64> = HashMap::new();
-        for (&bound, partial) in &layer {
-            for b in (0..keys.len()).filter(|&b| !contains(bound, b)) {
-                let extended = bound | bit(b);
+        for (&set, partial) in &layer {
+            for (b, item) in extensions(set) {
+                let extended = set | bit(b);
                 let estimate = *estimates
                     .entry(extended)
-                    .or_insert_with(|| model.estimate(extended));
+                    .or_insert_with(|| estimate_of(extended));
                 let mut order = partial.order.clone();
-                order.push(keys[b]);
+                order.push(item);
                 let candidate = Partial {
                     cost: partial.cost + estimate,
                     order,
@@ -264,7 +293,7 @@ fn cheapest_order(model: &CostModel<'_>, keys: &[usize], budget: usize) -> Optio
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::optimiser) mod tests {
     use {
         super::*,
         crate::optimiser::{LexicographicOptimiser, RelationStats},
@@ -273,7 +302,9 @@ mod tests {
 
     /// Statistics for `q`'s relations: `(name, tuples, per-column distinct
     /// counts)`.
-    fn stats_for(q: &JoinQuery, relations: &[(&str, usize, &[usize])]) -> CatalogStats {
+    pub(in crate::optimiser) fn stats_for(
+        q: &JoinQuery, relations: &[(&str, usize, &[usize])],
+    ) -> CatalogStats {
         CatalogStats::for_query(q, |name| {
             let &(_, tuples, distinct) = relations.iter().find(|(n, ..)| *n == name)?;
             Some(RelationStats::new(tuples, distinct.len()).with_column_distinct(distinct.to_vec()))

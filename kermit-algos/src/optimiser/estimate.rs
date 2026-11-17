@@ -67,9 +67,29 @@ pub(super) fn containment_divisor(distinct_of: &mut [Vec<f64>], met: &[usize]) -
     denominator
 }
 
+/// [`containment_divisor`]'s log: the sum of `ln` of the distinct counts the
+/// divisor multiplies, so a long query's estimate can be formed in log space
+/// without the product overflowing. For each variable in `met`, in that order,
+/// the counts are sorted with `f64::total_cmp` and `ln` of every count but the
+/// smallest is added, each clamped to at least 1 first: the result is finite
+/// and at least 0, and an empty relation cannot make it `-inf`.
+///
+/// `met` lists each variable once, and each has at least one count.
+pub(super) fn ln_containment_divisor(distinct_of: &mut [Vec<f64>], met: &[usize]) -> f64 {
+    let mut ln_denominator = 0.0;
+    for &v in met {
+        let counts = &mut distinct_of[v];
+        counts.sort_by(f64::total_cmp);
+        for &count in &counts[1..] {
+            ln_denominator += count.max(1.0).ln();
+        }
+    }
+    ln_denominator
+}
+
 #[cfg(test)]
 mod tests {
-    use super::containment_divisor;
+    use super::{containment_divisor, ln_containment_divisor};
 
     /// A variable in `met` contributes every column's distinct count except
     /// its smallest; a variable not in `met` contributes nothing.
@@ -86,5 +106,26 @@ mod tests {
     fn an_empty_columns_count_is_clamped_to_one() {
         let mut distinct_of = vec![vec![0.0, 0.0]];
         assert_eq!(containment_divisor(&mut distinct_of, &[0]), 1.0);
+    }
+
+    /// The log form is the log of the product form: on the data of
+    /// `the_divisor_skips_each_variables_smallest_count`, `ln 200`.
+    #[test]
+    fn the_log_divisor_is_the_log_of_the_divisor() {
+        let data = || vec![vec![40.0, 10.0], vec![30.0], vec![5.0, 0.0]];
+        let ln = ln_containment_divisor(&mut data(), &[0, 2]);
+        let product = containment_divisor(&mut data(), &[0, 2]);
+        assert!(
+            (ln - product.ln()).abs() < 1e-12,
+            "{ln} against ln {product}"
+        );
+    }
+
+    /// An empty column's count is 0, and `ln 0` is `-inf`: each count is
+    /// clamped to 1 first, so the divisor is finite and at least 0 (`ln 1`).
+    #[test]
+    fn the_log_divisor_clamps_each_count_to_one() {
+        let mut distinct_of = vec![vec![0.0, 0.0]];
+        assert_eq!(ln_containment_divisor(&mut distinct_of, &[0]), 0.0);
     }
 }

@@ -6,15 +6,16 @@
 //! statistics. The order is a [`JoinOrder`]; [`JoinOrder::validate`] checks
 //! that it names every atom exactly once.
 
+mod cost_based;
 mod derived;
 
 pub(crate) use derived::derived_order;
-pub use derived::DerivedJoinOrder;
 use {
     super::{CatalogStats, QueryPlan, StatisticsLevel},
     kermit_parser::JoinQuery,
     std::fmt,
 };
+pub use {cost_based::CostBasedJoinOrder, derived::DerivedJoinOrder};
 
 /// A join-order optimiser chooses the left-deep order in which a binary
 /// join joins a query's atoms.

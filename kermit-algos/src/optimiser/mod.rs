@@ -35,7 +35,9 @@ pub(crate) use join_order::derived_order;
 pub use {
     cardinality::CardinalityOptimiser,
     cost_based::CostBasedOptimiser,
-    join_order::{DerivedJoinOrder, JoinOrder, JoinOrderError, JoinOrderOptimiser},
+    join_order::{
+        CostBasedJoinOrder, DerivedJoinOrder, JoinOrder, JoinOrderError, JoinOrderOptimiser,
+    },
     lexicographic::LexicographicOptimiser,
     ordering::order_by_rank,
     plan::{PlanError, QueryPlan},
