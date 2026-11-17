@@ -25,10 +25,11 @@ mod plan;
 mod planner;
 mod stats;
 
+pub(crate) use join_order::derived_order;
 pub use {
     cardinality::CardinalityOptimiser,
     cost_based::CostBasedOptimiser,
-    join_order::{JoinOrder, JoinOrderError, JoinOrderOptimiser},
+    join_order::{DerivedJoinOrder, JoinOrder, JoinOrderError, JoinOrderOptimiser},
     lexicographic::LexicographicOptimiser,
     ordering::order_by_rank,
     plan::{PlanError, QueryPlan},

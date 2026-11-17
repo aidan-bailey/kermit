@@ -33,10 +33,10 @@ mod executed;
 mod hash;
 mod index_plan;
 mod join_algo;
-mod join_order;
 mod keyed;
 mod optimiser;
 mod placeholder_rewrite;
+mod probe_plan;
 mod sorted;
 
 // `clap::ValueEnum` is derived in this library crate on purpose: it keeps

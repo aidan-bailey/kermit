@@ -18,8 +18,8 @@ use {
         access::AccessQuery,
         analysis::{analyse, canonical_names},
         executed::ExecutedQuery,
-        join_order::join_order,
-        optimiser::QueryPlan,
+        optimiser::{derived_order, QueryPlan},
+        probe_plan::probe_plan,
     },
     kermit_iters::{Filter, TrieLevels, TupleView, Tuples},
     kermit_parser::{JoinQuery, Predicate, Term},
@@ -92,10 +92,10 @@ pub struct IndexPlan {
 /// number of join-key columns, since an index's columns follow the plan.
 ///
 /// Under [`TrieLevels::ProbeKeys`] the plan is first read as a left-deep
-/// join order (`join_order`): the columns follow the plan `V′` it returns,
-/// each spec's level count is the access's key length (the variables an
-/// earlier atom of the join order binds, `0` for the driver), and the
-/// accesses are visited in join order, so the spec ids and the executed
+/// join order (`derived_order`, then `probe_plan`): the columns follow the plan
+/// `V′` it returns, each spec's level count is the access's key length (the
+/// variables an earlier atom of the join order binds, `0` for the driver), and
+/// the accesses are visited in join order, so the spec ids and the executed
 /// body follow it, `#0` being the driver. The returned plan is `V′`.
 ///
 /// # Panics
@@ -107,7 +107,10 @@ pub fn plan_indexes(accesses: &AccessQuery, plan: &QueryPlan, levels: TrieLevels
     // Under `ProbeKeys` the plan is read as a join order: the columns follow
     // its `V′`, the accesses are visited in join order, and each index
     // levels its probe key.
-    let join = matches!(levels, TrieLevels::ProbeKeys).then(|| join_order(source, plan));
+    let join = matches!(levels, TrieLevels::ProbeKeys).then(|| {
+        let order = derived_order(source, plan);
+        probe_plan(source, plan, &order)
+    });
     let ordering = join
         .as_ref()
         .map_or(&plan.variable_ordering, |join| &join.plan.variable_ordering);
@@ -211,7 +214,7 @@ mod tests {
         super::*,
         crate::{
             analyse, canonical_names, extract_accesses,
-            join_order::suite::{permutations, QUERIES},
+            probe_plan::suite::{permutations, QUERIES},
             rewrite_placeholders,
         },
         std::collections::HashSet,
@@ -697,12 +700,12 @@ mod tests {
     }
 
     /// On the 16 suite shapes under every variable order, `ProbeKeys`
-    /// planning follows the join order of `join_order`: the body lists the
+    /// planning follows the join order of `derived_order`: the body lists the
     /// atoms in join order with `#0` the driver, each spec levels exactly its
     /// key, which leads the atom's columns, spec ids follow first appearance,
     /// and the returned plan validates against the executed query. The
     /// count is the sum of `n!` over the shapes' variable counts, as in
-    /// `join_order`'s own sweep.
+    /// `derived_order`'s own sweep.
     #[test]
     fn under_probe_keys_every_suite_shape_under_every_order_plans_its_join_order() {
         let mut checked = 0usize;
@@ -713,7 +716,11 @@ mod tests {
                 let plan = QueryPlan {
                     variable_ordering: order,
                 };
-                let join = join_order(&accesses.query, &plan);
+                let join = probe_plan(
+                    &accesses.query,
+                    &plan,
+                    &derived_order(&accesses.query, &plan),
+                );
                 let out = plan_indexes(&accesses, &plan, TrieLevels::ProbeKeys);
 
                 assert_eq!(

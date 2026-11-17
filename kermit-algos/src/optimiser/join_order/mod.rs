@@ -6,6 +6,10 @@
 //! statistics. The order is a [`JoinOrder`]; [`JoinOrder::validate`] checks
 //! that it names every atom exactly once.
 
+mod derived;
+
+pub(crate) use derived::derived_order;
+pub use derived::DerivedJoinOrder;
 use {
     super::{CatalogStats, QueryPlan, StatisticsLevel},
     kermit_parser::JoinQuery,

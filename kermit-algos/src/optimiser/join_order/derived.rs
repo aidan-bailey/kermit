@@ -1,12 +1,10 @@
-//! The left-deep join order of a planned query.
+//! The join order a variable order implies: the binary hash join's rule.
 //!
 //! A variable order is a sequence of binding events: read left to right, each
 //! variable not yet bound is bound by joining an atom that carries it.
-//! [`join_order`] turns that reading into a left-deep join order over the
-//! atoms of an access query ([`crate::extract_accesses`]), together with the
-//! plan `V′` the same joins bind in. It reads only the atoms' variables and
-//! the plan, never data, and belongs to no iterator family: index planning
-//! applies it under `TrieLevels::ProbeKeys` ([`crate::plan_indexes`]).
+//! [`derived_order`] reads that as a left-deep join order over the atoms of an
+//! access query ([`crate::extract_accesses`]). It reads only the atoms'
+//! variables and the plan, never data.
 //!
 //! ```text
 //! bound ← ∅;  order ← []
@@ -17,211 +15,82 @@
 //!     join a;  bound ← bound ∪ vars(a)
 //!     join, in body order, every unjoined atom whose variables are all in
 //!         bound (pure filters, probed as soon as their key is complete)
-//! V′ ← for each atom in order, its variables not bound before it joined,
-//!      each group in V order
 //! ```
 //!
-//! An atom's key is its variables bound before it joins. In `V′` every key
-//! variable precedes the atom's new variables, so an index whose columns
-//! follow `V′` has its key first. The first atom's key is empty, and so is
-//! the key of an atom joined across a cross product: both are an empty key,
-//! which selects every row.
+//! The rule cannot reach every join order: a `q2`-shaped query (a cycle
+//! through a shared comment atom) gets the same tie-break pick of the comment
+//! atom under every variable order, so some of its orders are reachable only
+//! through an explicit [`JoinOrder`] (spec decision 2).
 
 use {
-    crate::{analysis::analyse, optimiser::QueryPlan},
+    super::{JoinOrder, JoinOrderOptimiser},
+    crate::{
+        analysis::analyse,
+        optimiser::{CatalogStats, QueryPlan},
+        probe_plan::Joiner,
+    },
     kermit_parser::JoinQuery,
     std::cmp::Reverse,
 };
-
-/// A left-deep join order over the atoms of an access query.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct JoinOrder {
-    /// Indices into `query.body`, in join order.
-    pub(crate) atoms: Vec<usize>,
-    /// `key_lens[i]`: how many variables `atoms[i]` shares with `atoms[..i]`.
-    pub(crate) key_lens: Vec<usize>,
-    /// V′: the plan, over `query`'s canonical numbering, with every atom's
-    /// key variables before its new ones.
-    pub(crate) plan: QueryPlan,
-}
 
 /// The join order of `query` under the variable order `plan`, by the rule in
 /// the module documentation.
 ///
 /// # Panics
 ///
-/// Panics if `plan` is not a plan of `query`: a variable of the plan that no
-/// atom carries, or one it does not name.
-pub(crate) fn join_order(query: &JoinQuery, plan: &QueryPlan) -> JoinOrder {
+/// Panics if `plan` is not a plan of `query`: it names no unbound variable
+/// for an unjoined atom.
+pub(crate) fn derived_order(query: &JoinQuery, plan: &QueryPlan) -> JoinOrder {
     let analysis = analyse(query);
-    let atom_vars = &analysis.predicate_variables;
-    let atom_count = atom_vars.len();
-    let mut joiner = Joiner {
-        plan: &plan.variable_ordering,
-        atom_vars,
-        bound: vec![false; analysis.num_vars],
-        joined: vec![false; atom_count],
-        atoms: Vec::with_capacity(atom_count),
-        key_lens: Vec::with_capacity(atom_count),
-        ordering: Vec::with_capacity(analysis.num_vars),
-    };
-    while joiner.atoms.len() < atom_count {
+    let atom_count = analysis.predicate_variables.len();
+    let mut joiner = Joiner::new(&plan.variable_ordering, &analysis);
+    while joiner.joined_count() < atom_count {
         // Every unjoined atom has an unbound variable (one with none was
         // joined as a filter), so the plan names one.
         let u = plan
             .variable_ordering
             .iter()
             .copied()
-            .find(|&v| !joiner.bound[v])
-            .expect("join_order: an unjoined atom has an unbound variable of the plan");
+            .find(|&v| !joiner.is_bound(v))
+            .expect("derived_order: an unjoined atom has an unbound variable of the plan");
         let driver = (0..atom_count)
-            .filter(|&a| !joiner.joined[a] && atom_vars[a].contains(&u))
+            .filter(|&a| !joiner.is_joined(a) && analysis.predicate_variables[a].contains(&u))
             .min_by_key(|&a| (Reverse(joiner.bound_in(a)), a))
-            .expect("join_order: some unjoined atom carries the plan's next variable");
+            .expect("derived_order: some unjoined atom carries the plan's next variable");
         joiner.join(driver);
-        for (a, vars) in atom_vars.iter().enumerate() {
-            if !joiner.joined[a] && vars.iter().all(|&v| joiner.bound[v]) {
+        for (a, vars) in analysis.predicate_variables.iter().enumerate() {
+            if !joiner.is_joined(a) && vars.iter().all(|&v| joiner.is_bound(v)) {
                 joiner.join(a);
             }
         }
     }
-    assert_eq!(
-        joiner.ordering.len(),
-        plan.variable_ordering.len(),
-        "join_order: the plan names a variable that no atom carries"
-    );
-    JoinOrder {
-        atoms: joiner.atoms,
-        key_lens: joiner.key_lens,
-        plan: QueryPlan {
-            variable_ordering: joiner.ordering,
-        },
-    }
+    JoinOrder::new(joiner.atoms().to_vec())
 }
 
-/// The joins made so far: the atoms in join order with their key lengths,
-/// and the variables they bound, in the order they bound them (`V′`).
-struct Joiner<'a> {
-    /// The plan `V`, in descent order.
-    plan: &'a [usize],
-    /// The canonical variables of each atom.
-    atom_vars: &'a [Vec<usize>],
-    /// `bound[v]`: whether a joined atom carries variable `v`.
-    bound: Vec<bool>,
-    /// `joined[a]`: whether atom `a` is in `atoms`.
-    joined: Vec<bool>,
-    atoms: Vec<usize>,
-    key_lens: Vec<usize>,
-    ordering: Vec<usize>,
-}
+/// Today's rule: the join order the binary hash join has always read off the
+/// variable order ([`derived_order`]). It ignores statistics.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DerivedJoinOrder;
 
-impl<'a> Joiner<'a> {
-    /// How many variables of `atom` are bound.
-    fn bound_in(&self, atom: usize) -> usize {
-        self.atom_vars[atom]
-            .iter()
-            .filter(|&&v| self.bound[v])
-            .count()
-    }
-
-    /// Joins `atom`: its key is the variables already bound, and it binds
-    /// the rest, in the order of `V`.
-    fn join(&mut self, atom: usize) {
-        let vars = &self.atom_vars[atom];
-        let key_len = self.bound_in(atom);
-        self.key_lens.push(key_len);
-        for &v in self.plan {
-            if vars.contains(&v) && !self.bound[v] {
-                self.bound[v] = true;
-                self.ordering.push(v);
-            }
-        }
-        self.atoms.push(atom);
-        self.joined[atom] = true;
-    }
-}
-
-/// The 16 standard join patterns' queries and the variable orders to run
-/// them under, shared by the tests of this module and of `index_plan`.
-#[cfg(test)]
-pub(crate) mod suite {
-    use {
-        crate::{extract_accesses, rewrite_placeholders, AccessQuery},
-        kermit_parser::JoinQuery,
-    };
-
-    /// `(name, query)` of the 16 standard patterns, as in
-    /// `kermit/tests/all_orders.rs`.
-    pub(crate) const QUERIES: [(&str, &str); 16] = [
-        ("unary", "Q(V0) :- r0(V0)."),
-        (
-            "triangle",
-            "Q(V0, V1, V2) :- r0(V0, V1), r1(V1, V2), r2(V0, V2).",
-        ),
-        (
-            "chain",
-            "Q(V0, V1, V2, V3) :- r0(V0, V1), r1(V1, V2), r2(V2, V3).",
-        ),
-        ("star", "Q(V0, V1, V2) :- r0(V0, V1), r1(V0, V2)."),
-        ("selfjoin", "Q(V0, V1, V2) :- r0(V0, V1), r0(V1, V2)."),
-        ("existential", "Q(V0) :- r0(V0), r1(V0)."),
-        ("empty-result", "Q(V0, V1, V2) :- r0(V0, V1), r1(V1, V2)."),
-        ("single-relation", "Q(V0, V1) :- r0(V0, V1)."),
-        (
-            "four-way-chain",
-            "Q(V0, V1, V2, V3, V4) :- r0(V0, V1), r1(V1, V2), r2(V2, V3), r3(V3, V4).",
-        ),
-        ("wide-fanout", "Q(V0, V1, V2) :- r0(V0, V1), r1(V0, V2)."),
-        ("dead-end", "Q(V0, V1, V2) :- r0(V0, V1), r1(V1, V2)."),
-        (
-            "deep-dead-end",
-            "Q(V0, V1, V2, V3) :- r0(V0, V1), r1(V1, V2), r2(V2, V3).",
-        ),
-        ("diagonal", "Q(V0) :- r0(V0, V0)."),
-        (
-            "repeated-nonadjacent",
-            "Q(V0, V1) :- r0(V0, V1, V0), r1(V1).",
-        ),
-        ("trailing-placeholder", "Q(V0) :- r0(V0, _), r1(V0)."),
-        ("middle-placeholder", "Q(V0, V2) :- r0(V0, _, V2), r1(V2)."),
-    ];
-
-    /// `text` as the access query `kermit::db::prepare` plans over: the
-    /// placeholders rewritten, then the accesses extracted.
-    pub(crate) fn accesses_of(text: &str) -> AccessQuery {
-        let query: JoinQuery = text.parse().expect("parse");
-        extract_accesses(&rewrite_placeholders(query)).expect("extract")
-    }
-
-    /// Every permutation of `0..n`: the variable orders a plan can take.
-    pub(crate) fn permutations(n: usize) -> Vec<Vec<usize>> {
-        fn extend(prefix: &mut Vec<usize>, left: &[usize], out: &mut Vec<Vec<usize>>) {
-            if left.is_empty() {
-                out.push(prefix.clone());
-                return;
-            }
-            for (at, &variable) in left.iter().enumerate() {
-                let mut rest = left.to_vec();
-                rest.remove(at);
-                prefix.push(variable);
-                extend(prefix, &rest, out);
-                prefix.pop();
-            }
-        }
-        let mut out = Vec::new();
-        extend(&mut Vec::new(), &(0..n).collect::<Vec<_>>(), &mut out);
-        out
+impl JoinOrderOptimiser for DerivedJoinOrder {
+    fn join_order(&self, query: &JoinQuery, plan: &QueryPlan, _stats: &CatalogStats) -> JoinOrder {
+        derived_order(query, plan)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use {
-        super::{
-            suite::{accesses_of, permutations, QUERIES},
-            *,
+        super::*,
+        crate::{
+            analyse, canonical_names,
+            optimiser::{CatalogStats, RelationStats, StatisticsLevel},
+            probe_plan::{
+                probe_plan,
+                suite::{accesses_of, permutations, QUERIES},
+                ProbePlan,
+            },
         },
-        crate::{analyse, canonical_names},
         std::collections::HashSet,
     };
 
@@ -241,15 +110,20 @@ mod tests {
         }
     }
 
-    /// The join order of `text` under the variable order `order`.
-    fn joined(text: &str, order: &[&str]) -> JoinOrder {
+    /// The probe plan of the derived join order of `text` under the variable
+    /// order `order`.
+    fn joined(text: &str, order: &[&str]) -> ProbePlan {
         let accesses = accesses_of(text);
         let plan = plan_of(&accesses.query, order);
-        join_order(&accesses.query, &plan)
+        probe_plan(
+            &accesses.query,
+            &plan,
+            &derived_order(&accesses.query, &plan),
+        )
     }
 
-    fn expected(atoms: &[usize], key_lens: &[usize], ordering: &[usize]) -> JoinOrder {
-        JoinOrder {
+    fn expected(atoms: &[usize], key_lens: &[usize], ordering: &[usize]) -> ProbePlan {
+        ProbePlan {
             atoms: atoms.to_vec(),
             key_lens: key_lens.to_vec(),
             plan: QueryPlan {
@@ -330,12 +204,19 @@ mod tests {
         let plan = QueryPlan {
             variable_ordering: vec![],
         };
-        assert_eq!(join_order(&accesses.query, &plan), expected(&[], &[], &[]));
+        assert_eq!(
+            probe_plan(
+                &accesses.query,
+                &plan,
+                &derived_order(&accesses.query, &plan)
+            ),
+            expected(&[], &[], &[])
+        );
     }
 
     /// Checks the properties of the rule on one result, without re-running
     /// the rule: it reads `ordered` back against `query` and `order`.
-    fn check(context: &str, query: &JoinQuery, order: &[usize], ordered: &JoinOrder) {
+    fn check(context: &str, query: &JoinQuery, order: &[usize], ordered: &ProbePlan) {
         let vars = analyse(query).predicate_variables;
         let prime = &ordered.plan.variable_ordering;
 
@@ -457,11 +338,55 @@ mod tests {
                 let plan = QueryPlan {
                     variable_ordering: order.clone(),
                 };
-                let ordered = join_order(query, &plan);
+                let ordered = probe_plan(query, &plan, &derived_order(query, &plan));
                 check(&format!("{name} under {order:?}"), query, &order, &ordered);
                 checked += 1;
             }
         }
         assert_eq!(checked, 219);
+    }
+
+    /// The derived order names every atom once, on the 16 suite shapes under
+    /// every variable order.
+    #[test]
+    fn derived_order_is_a_permutation_on_every_suite_shape_under_every_order() {
+        let mut checked = 0usize;
+        for (name, text) in QUERIES {
+            let accesses = accesses_of(text);
+            let query = &accesses.query;
+            for order in permutations(analyse(query).num_vars) {
+                let plan = QueryPlan {
+                    variable_ordering: order.clone(),
+                };
+                assert_eq!(
+                    derived_order(query, &plan).validate(query),
+                    Ok(()),
+                    "{name} under {order:?}"
+                );
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 219);
+    }
+
+    #[test]
+    fn the_derived_join_order_ignores_statistics() {
+        let accesses = accesses_of("Q(A, B, C) :- R(A, B), S(B, C), T(A, C).");
+        let query = &accesses.query;
+        let plan = plan_of(query, &["A", "B", "C"]);
+        let mut skewed = CatalogStats::default();
+        skewed.insert("@0", RelationStats::new(1_000_000, 2));
+        skewed.insert("@1", RelationStats::new(1, 2));
+        skewed.insert("@2", RelationStats::new(50, 2));
+        for stats in [CatalogStats::default(), skewed] {
+            assert_eq!(
+                DerivedJoinOrder.join_order(query, &plan, &stats),
+                derived_order(query, &plan)
+            );
+        }
+        assert_eq!(
+            DerivedJoinOrder.required_statistics(),
+            StatisticsLevel::TupleCounts
+        );
     }
 }
