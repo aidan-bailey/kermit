@@ -111,6 +111,8 @@ opt-in).
 **Arguments:** `--relations` (file paths), `--query` (.dl file),
 `--algorithm`, `--indexstructure`, optional `--optimiser` (query optimiser
 planning the variable ordering; defaults to `lexicographic`), optional
+`--join-order` (`derived` or `cost-based`: the binary hash join's join order, the hash-index
+cell only; unset, it follows `--optimiser`), optional
 `--output` (writes one run's results as CSV with a header row of head
 variable names), `--metrics` (defaults to `build iteration space`;
 `end-to-end` is opt-in), `--queries-per-build` (K for the `end-to-end`
@@ -166,7 +168,9 @@ Benchmarks a named YAML workload from `benchmarks/`.
 **Arguments:** positional `name` or `--all`, optional `--query` (run only
 that named query within the workload), `--indexstructure`, `--algorithm`,
 optional `--optimiser` (defaults to `lexicographic`; no `all` sweep —
-enumerate values per run), `--metrics` (defaults to `build iteration
+enumerate values per run), optional
+`--join-order` (as on `bench join`: the hash-index cell only, following `--optimiser` when
+unset), `--metrics` (defaults to `build iteration
 space`; `end-to-end` is opt-in), `--queries-per-build` (K for the
 `end-to-end` metric, default 1), `--verify` (run each query once before
 timing and compare its result count with the YAML's `expected`).
@@ -241,7 +245,7 @@ wall-clock time. (`kermit-lab`'s `phase_of` relies on every time function id
 ## `kermit bench probe`
 
 Screens a named YAML workload without Criterion. It takes `bench run`'s
-selection flags (`name` / `--all`, `--query`, `-i`, `-a`, `--optimiser`,
+selection flags (`name` / `--all`, `--query`, `-i`, `-a`, `--optimiser`, `--join-order`,
 `--force` and the `--ds-*` flags) and goes through the same runner with its
 settings fixed: per query and cell, the describe build and one execution,
 both timed with an `Instant` and recorded as single-run `build` and

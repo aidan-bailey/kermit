@@ -96,7 +96,9 @@ pairs; an incompatible pair is rejected as a usage error.
 `hash-index`, so a comparison between the two can hold the hasher fixed. It is
 the only `--ds-*` flag `hash-index` takes: every other one is refused, and,
 as above, under `-i all -a all` each flag reaches the cells that have its
-axis. `bench ds` has no query, so there a `hash-index` is keyed on every column.
+axis. `bench ds` has no query, so there a `hash-index` is keyed on every column. `--join-order derived|cost-based` is the one other flag `hash-index` takes, the binary hash
+join's join-order optimiser (see "Pick the query optimiser"); it is refused on every other structure, and under
+`-i all -a all` it reaches only the `hash-index` cell.
 
 The sorted tries also take `--ds-layout-seek linear|binary|galloping`
 (default `galloping`), the search their iterators' `seek` uses. Every strategy
@@ -124,6 +126,20 @@ kermit join … --optimiser cardinality
 Every valid ordering yields the same result tuples; the optimiser affects
 only execution order and therefore runtime. See
 [`docs/optimisers/`](docs/optimisers/) for the per-policy docs.
+
+The binary hash join (`-i hash-index -a binary-hash-join`) has a second choice, the
+left-deep order in which it joins the query's atoms, which a variable ordering cannot encode.
+`--join-order derived|cost-based` picks it: `derived` reads the join order off the optimiser's
+variable order (the rule the cell always used), and `cost-based` searches it with statistics
+(Selinger's dynamic programme; see `docs/optimisers/cost-based-join-order.md`). Unset, it follows
+`--optimiser`: `cost-based` gives `cost-based`, `lexicographic` and `cardinality` give `derived`.
+It applies to the `hash-index` cell only (the flag is refused when the run has none, as the
+`--ds-*` flags are) and changes no trie cell.
+
+```sh
+kermit bench run lsqb-sf1 -i hash-index -a binary-hash-join --optimiser cost-based
+kermit bench run lsqb-sf1 -i hash-index -a binary-hash-join --optimiser cost-based --join-order derived
+```
 
 ## Benchmarks
 
@@ -170,6 +186,9 @@ Pass `-o`/`--output <PATH>` to also write the join's tuples to a CSV file
 (useful for verifying correctness alongside the benchmark). `--optimiser
 <lexicographic|cardinality|cost-based>` picks the query optimiser (default:
 `lexicographic`); the choice lands in the JSON report's `optimiser` axis.
+`--join-order <derived|cost-based>` picks the binary hash join's join order on a
+`hash-index` cell (default: it follows `--optimiser`; the flag is refused when the
+run has no such cell) and lands in the report's `join_order` axis.
 
 `bench join` runs through the same runner as `bench run`: it records the
 `build`, `iteration` and `space` metrics by default (`-m`
@@ -298,6 +317,13 @@ same way as the DS/algorithm axes to compare ordering policies:
 kermit bench run triangle -i tree-trie -a leapfrog-triejoin --optimiser lexicographic
 kermit bench run triangle -i tree-trie -a leapfrog-triejoin --optimiser cardinality
 ```
+
+For the `hash-index` cell the report also records `--join-order derived|cost-based` in its
+`join_order` axis (unset, it follows `--optimiser`), and the cell's Criterion group leads its
+cell segment with it (`{prefix}/{workload}/{query}/{derived|cost-based}/HashIndex/BinaryHashJoin`),
+so two runs under one `--name` that differ only in `--join-order` write separate directories.
+No group names `--optimiser` directly (the hash-index group names the join order it resolves to),
+so runs that differ only in `--optimiser` still need their own `--name`.
 
 Pass `--verify` to check answers before timing them. For every cell, the
 query is run once and its returned tuple count is compared with the
