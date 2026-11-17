@@ -18,7 +18,7 @@ use {
         access::AccessQuery,
         analysis::{analyse, canonical_names},
         executed::ExecutedQuery,
-        optimiser::{derived_order, QueryPlan},
+        optimiser::{derived_order, JoinOrder, QueryPlan},
         probe_plan::probe_plan,
     },
     kermit_iters::{Filter, TrieLevels, TupleView, Tuples},
@@ -92,32 +92,78 @@ pub struct IndexPlan {
 /// number of join-key columns, since an index's columns follow the plan.
 ///
 /// Under [`TrieLevels::ProbeKeys`] the plan is first read as a left-deep
-/// join order (`derived_order`, then `probe_plan`): the columns follow the plan
-/// `V′` it returns, each spec's level count is the access's key length (the
-/// variables an earlier atom of the join order binds, `0` for the driver), and
-/// the accesses are visited in join order, so the spec ids and the executed
-/// body follow it, `#0` being the driver. The returned plan is `V′`.
+/// join order (`derived_order`) and planned by
+/// [`plan_indexes_with_join_order`].
 ///
 /// # Panics
 ///
 /// Panics if `plan` is not a plan of `accesses.query`.
 pub fn plan_indexes(accesses: &AccessQuery, plan: &QueryPlan, levels: TrieLevels) -> IndexPlan {
+    let rule = match levels {
+        | TrieLevels::All => LevelRule::All,
+        | TrieLevels::JoinKeys => LevelRule::JoinKeys,
+        | TrieLevels::ProbeKeys => {
+            return plan_indexes_with_join_order(
+                accesses,
+                plan,
+                &derived_order(&accesses.query, plan),
+            )
+        },
+    };
+    let visit: Vec<usize> = (0..accesses.accesses.len()).collect();
+    plan_visiting(accesses, &plan.variable_ordering, &visit, rule)
+}
+
+/// Plans the [`TrieLevels::ProbeKeys`] indexes of `accesses` from an explicit
+/// left-deep join `order`, under the variable order `plan`.
+///
+/// The columns follow the plan `V′` of `order` (`probe_plan`), each spec's
+/// level count is the access's key length (the variables an earlier atom of
+/// the join order binds, `0` for the driver), and the accesses are visited in
+/// join order, so the spec ids and the executed body follow it, `#0` being
+/// the driver. The returned plan is `V′`. It reads no data.
+///
+/// # Panics
+///
+/// Panics, with a message starting `plan_indexes_with_join_order:`, if
+/// `order` is not a permutation of the atoms of `accesses.query`
+/// ([`JoinOrder::validate`]), and if `plan` is not a plan of
+/// `accesses.query`.
+pub fn plan_indexes_with_join_order(
+    accesses: &AccessQuery, plan: &QueryPlan, order: &JoinOrder,
+) -> IndexPlan {
+    if let Err(error) = order.validate(&accesses.query) {
+        panic!("plan_indexes_with_join_order: {error}");
+    }
+    let probe = probe_plan(&accesses.query, plan, order);
+    plan_visiting(
+        accesses,
+        &probe.plan.variable_ordering,
+        &probe.atoms,
+        LevelRule::KeyLens(&probe.key_lens),
+    )
+}
+
+/// How many of an index's columns are trie levels.
+enum LevelRule<'a> {
+    /// Every column ([`TrieLevels::All`]).
+    All,
+    /// Up to the last join-key column ([`TrieLevels::JoinKeys`]).
+    JoinKeys,
+    /// `lens[rank]` for the `rank`-th visited access
+    /// ([`TrieLevels::ProbeKeys`]).
+    KeyLens(&'a [usize]),
+}
+
+/// The planning shared by every level policy: the columns of each access
+/// follow `ordering`, the accesses are visited in the order `visit`
+/// (numbering the indexes and the executed body), and `rule` gives the level
+/// counts.
+fn plan_visiting(
+    accesses: &AccessQuery, ordering: &[usize], visit: &[usize], rule: LevelRule<'_>,
+) -> IndexPlan {
     let source = &accesses.query;
     let names = canonical_names(source);
-    // Under `ProbeKeys` the plan is read as a join order: the columns follow
-    // its `V′`, the accesses are visited in join order, and each index
-    // levels its probe key.
-    let join = matches!(levels, TrieLevels::ProbeKeys).then(|| {
-        let order = derived_order(source, plan);
-        probe_plan(source, plan, &order)
-    });
-    let ordering = join
-        .as_ref()
-        .map_or(&plan.variable_ordering, |join| &join.plan.variable_ordering);
-    let visit: Vec<usize> = match &join {
-        | Some(join) => join.atoms.clone(),
-        | None => (0..accesses.accesses.len()).collect(),
-    };
     let plan_names: Vec<&str> = ordering.iter().map(|&v| names[v].as_str()).collect();
     let position: HashMap<&str, usize> = plan_names
         .iter()
@@ -140,17 +186,13 @@ pub fn plan_indexes(accesses: &AccessQuery, plan: &QueryPlan, levels: TrieLevels
         // variable occurs once per access, so the positions are distinct.
         let mut order: Vec<usize> = (0..access.columns.len()).collect();
         order.sort_by_key(|&kept| position[access.variables[kept].as_str()]);
-        let count = match levels {
-            | TrieLevels::All => order.len(),
-            | TrieLevels::JoinKeys => order
+        let count = match rule {
+            | LevelRule::All => order.len(),
+            | LevelRule::JoinKeys => order
                 .iter()
                 .rposition(|&kept| is_join_key[access.variables[kept].as_str()])
                 .map_or(0, |last| last + 1),
-            | TrieLevels::ProbeKeys => {
-                join.as_ref()
-                    .expect("ProbeKeys computes the join order")
-                    .key_lens[rank]
-            },
+            | LevelRule::KeyLens(lens) => lens[rank],
         };
         let spec = IndexSpec {
             relation: access.relation.clone(),
@@ -775,6 +817,213 @@ mod tests {
                     );
                     bound.extend(terms);
                 }
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 219);
+    }
+
+    /// The triangle's atoms, `R(X, Y)`, `S(Y, Z)`, `T(X, Z)`.
+    const TRIANGLE: &str = "Q(X, Y, Z) :- R(X, Y), S(Y, Z), T(X, Z).";
+
+    fn planned_in_order(text: &str, variables: &[&str], atoms: &[usize]) -> IndexPlan {
+        let accesses = accesses_of(text);
+        let plan = plan_of(&accesses.query, variables);
+        plan_indexes_with_join_order(&accesses, &plan, &JoinOrder::new(atoms.to_vec()))
+    }
+
+    #[test]
+    fn an_explicit_join_order_is_planned_as_given() {
+        let out = planned_in_order(TRIANGLE, &["X", "Y", "Z"], &[2, 0, 1]);
+        assert_eq!(relations_of(&out), vec!["T", "R", "S"]);
+        assert_eq!(levels_of(&out), vec![
+            (vec![0, 1], 0),
+            (vec![0, 1], 1),
+            (vec![1, 0], 2)
+        ]);
+        assert_eq!(body_text(out.query.query()), vec![
+            "#0(X, Z)", "#1(X, Y)", "#2(Z, Y)"
+        ]);
+        // V′ = [X, Z, Y], over the executed query's numbering (X, Y, Z = 0, 1,
+        // 2).
+        assert_eq!(out.query.plan().variable_ordering, vec![0, 2, 1]);
+    }
+
+    /// The spec's `q2` shape: the derived rule picks `hascreator` second
+    /// whatever the plan, so this order is reachable only when given.
+    #[test]
+    fn a_join_order_the_derived_rule_never_picks_is_planned_as_given() {
+        let text = "Q(P1, P2, Cm, Po) :- knows(P1, P2), hascreator(Cm, P1), replyof(Cm, Po), \
+                    postcreator(Po, P2).";
+        let variables = ["P1", "P2", "Cm", "Po"];
+        let accesses = accesses_of(text);
+        let plan = plan_of(&accesses.query, &variables);
+        assert_ne!(
+            derived_order(&accesses.query, &plan).atoms(),
+            &[0, 3, 2, 1][..]
+        );
+        assert_eq!(derived_order(&accesses.query, &plan).atoms()[1], 1);
+
+        let out = planned_in_order(text, &variables, &[0, 3, 2, 1]);
+        assert_eq!(relations_of(&out), vec![
+            "knows",
+            "postcreator",
+            "replyof",
+            "hascreator"
+        ]);
+        assert_eq!(levels_of(&out), vec![
+            (vec![0, 1], 0),
+            (vec![1, 0], 1),
+            (vec![1, 0], 1),
+            (vec![1, 0], 2)
+        ]);
+        assert_eq!(out.query.plan().variable_ordering, vec![0, 1, 3, 2]);
+    }
+
+    #[test]
+    fn a_cross_product_order_levels_nothing_for_the_next_component() {
+        let out = planned_in_order(
+            "Q(A, B, C, D) :- R(A, B), S(C, D).",
+            &["A", "B", "C", "D"],
+            &[1, 0],
+        );
+        assert_eq!(relations_of(&out), vec!["S", "R"]);
+        assert_eq!(levels_of(&out), vec![(vec![0, 1], 0), (vec![0, 1], 0)]);
+        assert_eq!(out.query.plan().variable_ordering, vec![2, 3, 0, 1]);
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "plan_indexes_with_join_order: the join order lists 2 atoms for a body of 3"
+    )]
+    fn a_short_order_panics_with_the_prefix() {
+        planned_in_order(TRIANGLE, &["X", "Y", "Z"], &[0, 1]);
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "plan_indexes_with_join_order: the join order names atom 3, but the body has 3"
+    )]
+    fn an_out_of_range_atom_panics_with_the_prefix() {
+        planned_in_order(TRIANGLE, &["X", "Y", "Z"], &[0, 1, 3]);
+    }
+
+    #[test]
+    #[should_panic(expected = "plan_indexes_with_join_order: the join order lists atom 1 twice")]
+    fn a_repeated_atom_panics_with_the_prefix() {
+        planned_in_order(TRIANGLE, &["X", "Y", "Z"], &[0, 1, 1]);
+    }
+
+    /// On the 16 suite shapes under every variable order and every atom order
+    /// (3290 cases: the sum over the shapes of variables! × atoms!), the
+    /// keys lead: the bound set is tracked here, not read from `probe_plan`.
+    #[test]
+    fn every_permutation_of_every_suite_shape_plans_its_keys_first() {
+        let mut checked = 0usize;
+        for (name, text) in QUERIES {
+            let accesses = accesses_of(text);
+            let names = canonical_names(&accesses.query);
+            let analysis = analyse(&accesses.query);
+            for variables in permutations(analysis.num_vars) {
+                let position: HashMap<&str, usize> = variables
+                    .iter()
+                    .enumerate()
+                    .map(|(at, &v)| (names[v].as_str(), at))
+                    .collect();
+                let plan = QueryPlan {
+                    variable_ordering: variables.clone(),
+                };
+                for atoms in permutations(analysis.predicate_variables.len()) {
+                    let context = format!("{name} under {variables:?} joining {atoms:?}");
+                    let out = plan_indexes_with_join_order(
+                        &accesses,
+                        &plan,
+                        &JoinOrder::new(atoms.clone()),
+                    );
+                    assert_eq!(
+                        out.query.plan().validate(out.query.analysis()),
+                        Ok(()),
+                        "{context}: the plan validates"
+                    );
+                    assert_eq!(out.query.query().body.len(), atoms.len(), "{context}");
+
+                    let mut bound: HashSet<String> = HashSet::new();
+                    let mut rebuilt: Vec<String> = Vec::new();
+                    for (rank, atom) in out.query.query().body.iter().enumerate() {
+                        let read = &accesses.accesses[atoms[rank]];
+                        let id = out.query.atom_indexes()[rank];
+                        assert_eq!(atom.name, format!("{INDEX_ID_PREFIX}{id}"), "{context}");
+                        let spec = &out.indexes[id];
+                        assert_eq!(spec.relation, read.relation, "{context}: atom {rank}");
+
+                        let terms = variables_of(atom);
+                        assert_eq!(
+                            terms.iter().collect::<HashSet<_>>(),
+                            read.variables.iter().collect::<HashSet<_>>(),
+                            "{context}: atom {rank} keeps its variables"
+                        );
+                        let known = terms.iter().filter(|v| bound.contains(*v)).count();
+                        assert_eq!(spec.levels, known, "{context}: atom {rank}'s levels");
+                        let (key, rest) = terms.split_at(spec.levels);
+                        assert!(
+                            key.iter().all(|v| bound.contains(v)),
+                            "{context}: the key of atom {rank} leads its columns"
+                        );
+                        assert!(
+                            rest.iter().all(|v| !bound.contains(v)),
+                            "{context}: the rest of atom {rank} is unbound"
+                        );
+                        assert!(
+                            rest.windows(2)
+                                .all(|pair| position[pair[0].as_str()] < position[pair[1].as_str()]),
+                            "{context}: the new variables of atom {rank} are in variable order"
+                        );
+                        rebuilt.extend(rest.iter().cloned());
+                        bound.extend(terms);
+                    }
+                    let executed = canonical_names(out.query.query());
+                    let returned: Vec<String> = out
+                        .query
+                        .plan()
+                        .variable_ordering
+                        .iter()
+                        .map(|&v| executed[v].clone())
+                        .collect();
+                    assert_eq!(
+                        returned, rebuilt,
+                        "{context}: the plan is the new variables"
+                    );
+                    checked += 1;
+                }
+            }
+        }
+        assert_eq!(checked, 3290);
+    }
+
+    #[test]
+    fn derived_order_through_plan_indexes_with_join_order_equals_plan_indexes() {
+        let mut checked = 0usize;
+        for (name, text) in QUERIES {
+            let accesses = accesses_of(text);
+            for variables in permutations(analyse(&accesses.query).num_vars) {
+                let context = format!("{name} under {variables:?}");
+                let plan = QueryPlan {
+                    variable_ordering: variables,
+                };
+                let explicit = plan_indexes_with_join_order(
+                    &accesses,
+                    &plan,
+                    &derived_order(&accesses.query, &plan),
+                );
+                let planned = plan_indexes(&accesses, &plan, TrieLevels::ProbeKeys);
+                assert_eq!(explicit.indexes, planned.indexes, "{context}");
+                assert_eq!(explicit.query.query(), planned.query.query(), "{context}");
+                assert_eq!(explicit.query.plan(), planned.query.plan(), "{context}");
+                assert_eq!(
+                    explicit.query.atom_indexes(),
+                    planned.query.atom_indexes(),
+                    "{context}"
+                );
                 checked += 1;
             }
         }
