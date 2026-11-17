@@ -168,8 +168,9 @@ pub fn prepare(
     let rewritten = rewrite_placeholders(query.clone());
     let access_query = extract_accesses(&rewritten)?;
 
-    // The plan comes from the catalog's statistics, so the optimiser must not
-    // read more than the catalog gathered when it was built.
+    // The plan comes from the catalog's statistics, so the planner (its
+    // optimiser and its join-order optimiser) must not read more than the
+    // catalog gathered when it was built.
     let required = planner.required_statistics();
     if required > catalog.level() {
         return Err(JoinError::MissingStatistics {
@@ -1745,23 +1746,17 @@ mod tests {
     fn with_join_order_overrides_the_optimisers_default() {
         let c = pairing_catalog(StatisticsLevel::ColumnDistinct);
         let probe = |planner: &Planner| {
-            joined(&prepare(&c, &pairing_query(), planner, TrieLevels::ProbeKeys).unwrap())
-                .into_iter()
-                .map(|(relation, levels)| (relation.to_owned(), levels))
-                .collect::<Vec<_>>()
-        };
-        let own = |order: [(&str, usize); 3]| -> Vec<(String, usize)> {
-            order.iter().map(|&(r, l)| (r.to_owned(), l)).collect()
+            prepare(&c, &pairing_query(), planner, TrieLevels::ProbeKeys).unwrap()
         };
 
         let derived =
             Planner::with_join_order(Box::new(LexicographicCostBased), Box::new(DerivedJoinOrder));
-        assert_eq!(probe(&derived), own(DERIVED_ORDER));
+        assert_eq!(joined(&probe(&derived)), DERIVED_ORDER);
         let searched = Planner::with_join_order(
             Box::new(LexicographicOptimiser),
             Box::new(CostBasedJoinOrder::default()),
         );
-        assert_eq!(probe(&searched), own(SEARCHED_ORDER));
+        assert_eq!(joined(&probe(&searched)), SEARCHED_ORDER);
 
         // The search reads distinct counts the optimiser does not.
         let thin = pairing_catalog(StatisticsLevel::TupleCounts);
