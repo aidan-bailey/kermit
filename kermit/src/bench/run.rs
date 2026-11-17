@@ -60,7 +60,7 @@ impl SweepCell {
             | Self::Kermit(execution) => execution_segment(execution),
             | Self::Engine(choice) => choice.label(),
         };
-        with_join_order(segment, self.trie_levels(), join_order)
+        with_join_order(segment, join_order_label(self.trie_levels(), join_order))
     }
 
     /// Whether the cell measures `metric`, as `Cell::supports` answers for the
@@ -418,11 +418,10 @@ fn run_benchmark<C: Cell>(
     // `target/criterion/{group}` names embed it).
     let label = cell.label();
     let cell_axes = cell.axes();
-    let group_segment = with_join_order(
-        cell.group_segment(),
-        cell.trie_levels(),
-        planner.join_ordering(),
-    );
+    // The join order that ran, for the one cell it reaches: the group, the
+    // metadata line and the axis all read this one label.
+    let join_order = join_order_label(cell.trie_levels(), planner.join_ordering());
+    let group_segment = with_join_order(cell.group_segment(), join_order);
 
     // A metric the cell cannot measure is not requested of it.
     let supported: Vec<Metric> = metrics
@@ -483,11 +482,8 @@ fn run_benchmark<C: Cell>(
             MetadataLine::new("query", &query_def.name),
         ];
         metadata.extend(cell.metadata());
-        if prepared.trie_levels() == kermit_ds::TrieLevels::ProbeKeys {
-            metadata.push(MetadataLine::new(
-                "join order",
-                planner.join_ordering().axis_value(),
-            ));
+        if let Some(join_order) = join_order {
+            metadata.push(MetadataLine::new("join order", join_order));
         }
         metadata.push(MetadataLine::new("allocator", crate::ALLOCATOR));
         if C::PER_INDEX_BYTES {
@@ -677,11 +673,8 @@ fn run_benchmark<C: Cell>(
         }
         axes.extend(cell_axes.clone());
         axes.extend(subject_axes);
-        if prepared.trie_levels() == kermit_ds::TrieLevels::ProbeKeys {
-            axes.insert(
-                "join_order".to_string(),
-                serde_json::json!(planner.join_ordering().axis_value()),
-            );
+        if let Some(join_order) = join_order {
+            axes.insert("join_order".to_string(), serde_json::json!(join_order));
         }
         if verified {
             axes.insert("verified".to_string(), serde_json::json!(true));
@@ -780,21 +773,26 @@ fn check_group_directories_distinct(
     Ok(())
 }
 
-/// `segment` led by the join order that ran, `{derived|cost-based}/{segment}`,
+/// The join order that ran, as its axis value (`derived` or `cost-based`),
 /// when `levels` is `TrieLevels::ProbeKeys` (the hash-index cell, the only
-/// one the join order reaches), else `segment` unchanged. Leading rather than
-/// trailing keeps the join order inside the 64 bytes Criterion keeps of each
-/// directory name, so two runs under one `--name` that differ only in
-/// `--join-order` do not overwrite each other. `run_benchmark` and
+/// one the join order reaches), else `None`.
+fn join_order_label(
+    levels: kermit_ds::TrieLevels, join_ordering: JoinOrdering,
+) -> Option<&'static str> {
+    (levels == kermit_ds::TrieLevels::ProbeKeys).then(|| join_ordering.axis_value())
+}
+
+/// `segment` led by the join order's label, `{derived|cost-based}/{segment}`,
+/// when there is one ([`join_order_label`]), else `segment` unchanged. Leading
+/// rather than trailing keeps the join order inside the 64 bytes Criterion
+/// keeps of each directory name, so two runs under one `--name` that differ
+/// only in `--join-order` do not overwrite each other. `run_benchmark` and
 /// [`SweepCell::group_segment`] both name groups through it, so the clash
 /// check names the groups the runner writes.
-fn with_join_order(
-    segment: String, levels: kermit_ds::TrieLevels, join_order: JoinOrdering,
-) -> String {
-    if levels == kermit_ds::TrieLevels::ProbeKeys {
-        format!("{}/{segment}", join_order.axis_value())
-    } else {
-        segment
+fn with_join_order(segment: String, join_order: Option<&str>) -> String {
+    match join_order {
+        | Some(join_order) => format!("{join_order}/{segment}"),
+        | None => segment,
     }
 }
 
@@ -1119,14 +1117,16 @@ mod tests {
         assert_eq!(
             with_join_order(
                 "x".to_string(),
-                kermit_ds::TrieLevels::ProbeKeys,
-                JoinOrdering::Derived
+                join_order_label(kermit_ds::TrieLevels::ProbeKeys, JoinOrdering::Derived)
             ),
             "derived/x"
         );
         for levels in [kermit_ds::TrieLevels::All, kermit_ds::TrieLevels::JoinKeys] {
             for join_order in [JoinOrdering::Derived, JoinOrdering::CostBased] {
-                assert_eq!(with_join_order("x".to_string(), levels, join_order), "x");
+                assert_eq!(
+                    with_join_order("x".to_string(), join_order_label(levels, join_order)),
+                    "x"
+                );
             }
         }
     }
