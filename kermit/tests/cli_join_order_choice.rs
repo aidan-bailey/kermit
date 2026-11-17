@@ -217,6 +217,152 @@ fn the_flag_overrides_the_optimisers_default() {
     }
 }
 
+/// The spec's `q2` shape over generated relations (the worked example's
+/// sizes of `docs/optimisers/cost-based-join-order.md`: 100 persons, 10,000
+/// comments each with one creator, 2,000 of them replying to one of 500
+/// posts, 1,000 posts each with one creator), written into `dir`. The derived
+/// order starts at `person_knows_person` and the cost-based one at
+/// `post_hascreator_person`, whatever the variable order.
+fn q2_fixture(dir: &TempDir) -> (Vec<PathBuf>, PathBuf) {
+    let write = |name: &str, header: &str, rows: Vec<(usize, usize)>| -> PathBuf {
+        let path = dir.path().join(format!("{name}.csv"));
+        let mut text = format!("{header}\n");
+        for (a, b) in rows {
+            text.push_str(&format!("{a},{b}\n"));
+        }
+        fs::write(&path, text).unwrap();
+        path
+    };
+    let relations = vec![
+        write(
+            "person_knows_person",
+            "p1,p2",
+            (0..1000)
+                .map(|i| (i % 100, (i / 100 + 1 + i % 100) % 100))
+                .collect(),
+        ),
+        write(
+            "comment_hascreator_person",
+            "cm,p",
+            (0..10_000).map(|c| (c, c % 100)).collect(),
+        ),
+        write(
+            "comment_replyof_post",
+            "cm,po",
+            (0..2000).map(|c| (c, c % 500)).collect(),
+        ),
+        write(
+            "post_hascreator_person",
+            "po,p",
+            (0..1000).map(|po| (po, po % 100)).collect(),
+        ),
+    ];
+    let query = dir.path().join("q2.dl");
+    fs::write(
+        &query,
+        "Q(P1, P2, Cm, Po) :- person_knows_person(P1, P2), comment_hascreator_person(Cm, P1), \
+         comment_replyof_post(Cm, Po), post_hascreator_person(Po, P2).\n",
+    )
+    .unwrap();
+    (relations, query)
+}
+
+/// The relations of `report`'s `index` metadata lines, in index (join) order:
+/// `#0` is the driver, so this is the join order the query was prepared with.
+fn join_order_of(report: &serde_json::Value) -> Vec<&str> {
+    report["metadata"]
+        .as_array()
+        .expect("metadata is an array")
+        .iter()
+        .filter(|entry| entry["label"] == "index")
+        .map(|entry| {
+            entry["value"]
+                .as_str()
+                .and_then(|line| line.split_whitespace().nth(1))
+                .expect("an index line names its relation")
+        })
+        .collect()
+}
+
+/// `--join-order` chooses the order the query is prepared with, whatever the
+/// optimiser: on `q2`, where the two orders differ, `--optimiser cost-based
+/// --join-order derived` prepares the derived order and `--optimiser
+/// lexicographic --join-order cost-based` the cost-based one, so the flag is
+/// shown to reach `prepare` and not only the axis.
+#[test]
+fn the_flag_chooses_the_prepared_join_order() {
+    // The derived rule reads the variable order: the lexicographic one binds
+    // P1, P2, Cm, Po, the cost-based one P2, P1, Po, Cm.
+    const DERIVED_LEXICOGRAPHIC: [&str; 4] = [
+        "person_knows_person",
+        "comment_hascreator_person",
+        "comment_replyof_post",
+        "post_hascreator_person",
+    ];
+    const DERIVED_COST_BASED: [&str; 4] = [
+        "person_knows_person",
+        "post_hascreator_person",
+        "comment_hascreator_person",
+        "comment_replyof_post",
+    ];
+    const SEARCHED: [&str; 4] = [
+        "post_hascreator_person",
+        "comment_replyof_post",
+        "comment_hascreator_person",
+        "person_knows_person",
+    ];
+    let tmp = TempDir::new().unwrap();
+    let (relations, query) = q2_fixture(&tmp);
+    let order_under = |extra: &[&str]| -> Vec<String> {
+        let report = NamedTempFile::new().unwrap();
+        let output = Command::new(kermit_bin())
+            .env("RUST_BACKTRACE", "0")
+            .args([
+                "bench",
+                "--sample-size",
+                "10",
+                "--measurement-time",
+                "1",
+                "--warm-up-time",
+                "1",
+                "--report-json",
+            ])
+            .arg(report.path())
+            .args(["join", "--relations"])
+            .args(&relations)
+            .arg("--query")
+            .arg(&query)
+            .args(["-a", "binary-hash-join", "-i", "hash-index", "-m", "space"])
+            .args(extra)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", stderr_of(&output));
+        let reports = reports_of(&report);
+        join_order_of(hash_index_row(&reports))
+            .into_iter()
+            .map(str::to_string)
+            .collect()
+    };
+    for (extra, want) in [
+        (
+            vec!["--optimiser", "cost-based", "--join-order", "derived"],
+            DERIVED_COST_BASED,
+        ),
+        (vec!["--optimiser", "cost-based"], SEARCHED),
+        (
+            vec!["--optimiser", "cost-based", "--join-order", "cost-based"],
+            SEARCHED,
+        ),
+        (vec!["--optimiser", "lexicographic"], DERIVED_LEXICOGRAPHIC),
+        (
+            vec!["--optimiser", "lexicographic", "--join-order", "cost-based"],
+            SEARCHED,
+        ),
+    ] {
+        assert_eq!(order_under(&extra), want, "{extra:?}");
+    }
+}
+
 #[test]
 fn only_hash_index_rows_carry_the_axis() {
     let (output, report) = run_triangle(&["-i", "all", "-a", "all", "--optimiser", "cost-based"]);
