@@ -99,7 +99,7 @@ pub(crate) fn sweep_cells(
         if let Some(flag) = given.first() {
             anyhow::bail!(
                 "{flag} applies only to {} cells, but this run names no -i and -a; --engine cells \
-                 take no --ds-* flags",
+                 take no --ds-* flags or --join-order",
                 flag.structures_label()
             );
         }
@@ -890,23 +890,34 @@ mod tests {
             (
                 JoinAlgorithmSelector::LeapfrogTriejoin,
                 &[LayoutSeek, tree, column],
-                &[LayoutHasher, LayoutPruning, LayoutExpansion, Config, hash],
+                &[
+                    LayoutHasher,
+                    LayoutPruning,
+                    LayoutExpansion,
+                    Config,
+                    hash,
+                    JoinOrder,
+                ],
             ),
             (
                 JoinAlgorithmSelector::HashTriejoin,
                 &[LayoutHasher, LayoutPruning, LayoutExpansion, Config, hash],
-                &[LayoutSeek, tree, column],
+                &[LayoutSeek, tree, column, JoinOrder],
             ),
-            (JoinAlgorithmSelector::BinaryHashJoin, &[LayoutHasher], &[
-                LayoutPruning,
-                LayoutExpansion,
-                LayoutLevels,
-                LayoutSeek,
-                Config,
-                tree,
-                column,
-                hash,
-            ]),
+            (
+                JoinAlgorithmSelector::BinaryHashJoin,
+                &[LayoutHasher, JoinOrder],
+                &[
+                    LayoutPruning,
+                    LayoutExpansion,
+                    LayoutLevels,
+                    LayoutSeek,
+                    Config,
+                    tree,
+                    column,
+                    hash,
+                ],
+            ),
             (
                 JoinAlgorithmSelector::All,
                 &[
@@ -918,6 +929,7 @@ mod tests {
                     tree,
                     column,
                     hash,
+                    JoinOrder,
                 ],
                 &[],
             ),
@@ -1237,6 +1249,54 @@ mod tests {
             DsChoices::default(),
         )];
         sweep_cells(kermit, &[DsFlag::LayoutSeek], engines).unwrap();
+    }
+
+    #[test]
+    fn sweep_cells_refuses_join_order_on_an_engine_only_run() {
+        let engines = vec![crate::options::EngineChoice {
+            engine: EngineKind::Nemo,
+            threads: 1,
+        }];
+        let error = sweep_cells(Vec::new(), &[DsFlag::JoinOrder], engines.clone())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("--join-order applies only to hash-index cells"),
+            "{error}"
+        );
+        assert!(
+            error.contains("--engine cells take no --ds-* flags or --join-order"),
+            "{error}"
+        );
+        let kermit = vec![Execution::for_structure(
+            kermit_ds::IndexStructure::HashIndex,
+            DsChoices::default(),
+        )];
+        sweep_cells(kermit, &[DsFlag::JoinOrder], engines).unwrap();
+    }
+
+    #[test]
+    fn a_join_order_without_a_hash_index_cell_is_refused_with_the_contract_message() {
+        let error = resolve_sweep(
+            IndexStructureSelector::All,
+            JoinAlgorithmSelector::LeapfrogTriejoin,
+            DsChoices::default(),
+            &[DsFlag::JoinOrder],
+            BenchKind::Run,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains(
+                "--join-order applies only to hash-index, but --algorithm LeapfrogTriejoin leaves \
+                 this sweep no hash-index cell; it runs only"
+            ),
+            "{error}"
+        );
+        assert!(
+            error.contains("The flag would be silently ignored."),
+            "{error}"
+        );
     }
 
     #[test]

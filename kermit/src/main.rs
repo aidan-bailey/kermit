@@ -40,8 +40,9 @@ use {
     bench_report::{BenchKind, ReportSink},
     execution::{Execution, ExecutionFamily, HashHtj, IndexBhj, SortedTrie, TrieLftj},
     options::{
-        with_hash_index_layout, with_hash_trie_layout, with_sorted_trie_layout, BuildChoices,
-        ConfigChoices, DsChoices, DsFlag, EngineChoices, LayoutChoices, PlannerArgs,
+        validate_planner_choices, with_hash_index_layout, with_hash_trie_layout,
+        with_sorted_trie_layout, BuildChoices, ConfigChoices, DsChoices, DsFlag, EngineChoices,
+        LayoutChoices, PlannerArgs,
     },
 };
 
@@ -773,6 +774,10 @@ fn run_join(query_args: QueryArgs, output: Option<PathBuf>) -> anyhow::Result<()
         &ConfigChoices::default(),
         &BuildChoices::default(),
     )?;
+    validate_planner_choices(
+        IndexStructureSelector::of(query_args.indexstructure),
+        &query_args.planner,
+    )?;
     let cell = query_cell(&query_args, choices)?;
     let workload = prepare_query(&query_args, cell)?;
     let writer: Box<dyn Write> = match &output {
@@ -870,6 +875,7 @@ fn run_bench_join(
     let engine_cells = engines.resolve()?;
     let selector = IndexStructureSelector::of(query_args.indexstructure);
     let choices = DsChoices::resolve(selector, &query_args.layout, &config, &build)?;
+    validate_planner_choices(selector, &query_args.planner)?;
     let cell = query_cell(&query_args, choices)?;
     // Engines prepare under `TrieLevels::All`; the kermit cell under its own
     // policy.
@@ -994,7 +1000,12 @@ fn run_bench_run_command(
         &config,
         &build,
     )?;
-    let given = DsFlag::given(&layout, &config, &build);
+    validate_planner_choices(
+        indexstructure.unwrap_or(IndexStructureSelector::All),
+        &planner,
+    )?;
+    let mut given = DsFlag::given(&layout, &config, &build);
+    given.extend(planner.given());
     let kermit_cells = match (indexstructure, algorithm) {
         | (Some(indexstructure), Some(algorithm)) => {
             resolve_sweep(indexstructure, algorithm, choices, &given, kind)?
