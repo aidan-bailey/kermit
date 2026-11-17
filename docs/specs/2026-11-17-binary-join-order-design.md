@@ -303,11 +303,11 @@ covers the join-order optimiser. All of it stays untimed, once per query and tri
   `docs/specs/bench-report-schema.md` lists the axis.
 - **Criterion group.** *Answered in drafting (owner, 2026-11-17):* the Criterion group of a cell
   planned under `ProbeKeys` ends with the resolved join order,
-  `{prefix}/{workload}/{query}/hash-index/binary-hash-join/{derived|cost-based}`, in the run and
+  `{prefix}/{workload}/{query}/HashIndex/BinaryHashJoin/{derived|cost-based}`, in the run and
   in the clash checks alike, so two runs under one `--name` that differ only in `--join-order`
   write separate `target/criterion/…` directories. The bare value goes last because Criterion
   keeps a group name's first 64 bytes, and the two values differ in their first letter. The cell's
-  label in messages stays `hash-index/binary-hash-join`. `--optimiser` keeps needing its own
+  label in messages stays `HashIndex/BinaryHashJoin`. `--optimiser` keeps needing its own
   `--name`.
 - **kermit-lab.** `("join_order", "HashIndex"): "derived"` in the per-structure defaults
   (`python/kermit-lab/kermit_lab/defaults.py`): every hash-index row before this change ran the
