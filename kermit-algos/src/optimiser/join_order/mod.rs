@@ -132,6 +132,42 @@ impl fmt::Display for JoinOrderError {
 
 impl std::error::Error for JoinOrderError {}
 
+/// The available join-order optimisers.
+///
+/// Used as a CLI argument (`--join-order`) to select which
+/// [`JoinOrderOptimiser`] orders the binary hash join's atoms, and as the
+/// bench-report `join_order` axis. Distinct from [`crate::Optimiser`], which
+/// chooses the variable order; unset, `--join-order` follows that choice
+/// through `QueryOptimiser::default_join_ordering`.
+#[derive(Copy, Clone, PartialEq, Eq, Debug, clap::ValueEnum)]
+pub enum JoinOrdering {
+    /// The order read off the variable order, which never sees statistics;
+    /// see [`crate::DerivedJoinOrder`].
+    Derived,
+    /// The cheapest left-deep order under System R estimates, by dynamic
+    /// programming over sets of atoms; see [`crate::CostBasedJoinOrder`].
+    CostBased,
+}
+
+impl JoinOrdering {
+    /// Boxes the corresponding [`JoinOrderOptimiser`] implementation.
+    pub fn instantiate(self) -> Box<dyn JoinOrderOptimiser> {
+        match self {
+            | Self::Derived => Box::new(derived::DerivedJoinOrder),
+            | Self::CostBased => Box::new(CostBasedJoinOrder::default()),
+        }
+    }
+
+    /// The bench-report axis value for this join ordering (the `join_order`
+    /// key).
+    pub fn axis_value(self) -> &'static str {
+        match self {
+            | Self::Derived => "derived",
+            | Self::CostBased => "cost-based",
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -239,6 +275,36 @@ mod tests {
         assert_eq!(
             optimiser.required_statistics(),
             StatisticsLevel::TupleCounts
+        );
+    }
+}
+
+#[cfg(test)]
+mod join_ordering_tests {
+    use {super::*, crate::optimiser::StatisticsLevel, clap::ValueEnum};
+
+    /// Pins `axis_value` to clap's derived kebab-case value name, so a variant
+    /// rename cannot silently desync the CLI value from the bench-report
+    /// `join_order` axis.
+    #[test]
+    fn join_ordering_axis_values_match_clap_value_names() {
+        for v in JoinOrdering::value_variants() {
+            assert_eq!(v.axis_value(), v.to_possible_value().unwrap().get_name());
+        }
+        assert_eq!(JoinOrdering::Derived.axis_value(), "derived");
+        assert_eq!(JoinOrdering::CostBased.axis_value(), "cost-based");
+    }
+
+    /// Each join ordering declares exactly the statistics it reads.
+    #[test]
+    fn each_join_ordering_declares_the_statistics_it_reads() {
+        assert_eq!(
+            JoinOrdering::Derived.instantiate().required_statistics(),
+            StatisticsLevel::TupleCounts
+        );
+        assert_eq!(
+            JoinOrdering::CostBased.instantiate().required_statistics(),
+            StatisticsLevel::ColumnDistinct
         );
     }
 }

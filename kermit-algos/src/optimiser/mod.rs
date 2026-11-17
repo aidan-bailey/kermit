@@ -37,6 +37,7 @@ pub use {
     cost_based::CostBasedOptimiser,
     join_order::{
         CostBasedJoinOrder, DerivedJoinOrder, JoinOrder, JoinOrderError, JoinOrderOptimiser,
+        JoinOrdering,
     },
     lexicographic::LexicographicOptimiser,
     ordering::order_by_rank,

@@ -63,8 +63,8 @@ pub use {
     optimiser::{
         distinct_per_column, order_by_rank, CardinalityOptimiser, CatalogStats, CostBasedJoinOrder,
         CostBasedOptimiser, DerivedJoinOrder, JoinOrder, JoinOrderError, JoinOrderOptimiser,
-        LexicographicOptimiser, Optimiser, PlanError, Planner, QueryOptimiser, QueryPlan,
-        RelationStats, StatisticsLevel,
+        JoinOrdering, LexicographicOptimiser, Optimiser, PlanError, Planner, QueryOptimiser,
+        QueryPlan, RelationStats, StatisticsLevel,
     },
     placeholder_rewrite::rewrite_placeholders,
     sorted::LeapfrogTriejoin,
