@@ -27,10 +27,14 @@
 use {
     kermit_algos::{
         analyse, canonical_names, extract_accesses, rewrite_placeholders, AccessQuery,
-        CardinalityOptimiser, CatalogStats, CostBasedOptimiser, QueryOptimiser, RelationStats,
-        ACCESS_PREFIX,
+        CardinalityOptimiser, CatalogStats, CostBasedJoinOrder, CostBasedOptimiser,
+        LexicographicOptimiser, QueryOptimiser, RelationStats, ACCESS_PREFIX,
     },
-    std::{collections::HashMap, path::Path},
+    std::{
+        collections::{HashMap, HashSet},
+        fs,
+        path::Path,
+    },
 };
 
 /// `relation<TAB>tuples<TAB>distinct subjects<TAB>distinct objects`.
@@ -224,4 +228,56 @@ fn every_committed_query_fits_the_budget() {
         .expect("queries");
     assert_eq!(largest, 12);
     assert!((1 << largest) - 1 <= CostBasedOptimiser::DEFAULT_STATE_BUDGET);
+}
+
+/// Every query of every committed benchmark that lists its queries (the
+/// WatDiv stress snapshots, the Oxford graphs and the triangle) is joined by
+/// `CostBasedJoinOrder`'s search, not its derived fallback: `search` returns
+/// `Some` at the default budget. The reached sets depend on which atoms share
+/// a variable, not on the statistics, so each distinct access query is
+/// searched once, on no statistics. JOB and LSQB are committed as `generator:`
+/// blocks without query text, so their pins are in `kermit/tests`
+/// (`every_job_template_fits_the_join_order_budget`,
+/// `every_lsqb_query_fits_the_join_order_budget`).
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "parses every committed benchmark; safe Rust, so Miri adds nothing"
+)]
+fn every_committed_query_fits_the_join_order_budget() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../benchmarks");
+    let mut paths: Vec<_> = fs::read_dir(&dir)
+        .expect("the benchmarks directory")
+        .map(|entry| entry.expect("a directory entry").path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "yml"))
+        .collect();
+    paths.sort();
+    let search = CostBasedJoinOrder::default();
+    let (mut files, mut searched) = (0, HashSet::new());
+    for path in paths {
+        let text = fs::read_to_string(&path).expect("a committed benchmark");
+        let benchmark: serde_yaml::Value = serde_yaml::from_str(&text).expect("benchmark YAML");
+        // A `generator:` benchmark lists no queries; indexing a missing key
+        // gives `Null`.
+        let Some(queries) = benchmark["queries"].as_sequence() else {
+            continue;
+        };
+        files += 1;
+        for query in queries {
+            let access_query = accesses(query["query"].as_str().expect("query text"));
+            if !searched.insert(access_query.query.to_string()) {
+                continue;
+            }
+            let stats = CatalogStats::default();
+            let plan = LexicographicOptimiser.plan(&access_query.query, &stats);
+            assert!(
+                search.search(&access_query.query, &plan, &stats).is_some(),
+                "{}: query {}: the join-order search falls back",
+                path.display(),
+                query["name"].as_str().unwrap_or("?")
+            );
+        }
+    }
+    assert!(files >= 25, "only {files} benchmarks list queries");
+    assert!(!searched.is_empty());
 }
