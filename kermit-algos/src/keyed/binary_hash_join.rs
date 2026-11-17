@@ -23,9 +23,11 @@
 //!
 //! **Where the join order comes from.** The executed query's body is already
 //! in join order, and each atom's index is keyed on the variables the atoms
-//! before it bind: `kermit_algos::plan_indexes` under
+//! before it bind: `plan_indexes_with_join_order` under
 //! [`TrieLevels::ProbeKeys`](kermit_iters::TrieLevels::ProbeKeys) derives both
-//! from the optimiser's variable order (the `join_order` rule of
+//! from the planner's join order (`Planner::join_order`:
+//! [`DerivedJoinOrder`](crate::DerivedJoinOrder)'s by default,
+//! [`CostBasedJoinOrder`](crate::CostBasedJoinOrder)'s under `cost-based`; see
 //! `docs/algorithms/binary-hash-join.md`). This module derives nothing: step
 //! `j` is body atom `j`.
 

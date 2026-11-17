@@ -7,9 +7,10 @@
 use {
     super::{validate_query, Catalog, JoinError},
     kermit_algos::{
-        canonical_names, distinct_per_column, extract_accesses, plan_indexes, rewrite_placeholders,
-        Access, CatalogStats, ExecutedQuery, IndexPlan, IndexSpec, JoinAlgo, JoinQuery, Planner,
-        QueryPlan, RelationStats, StatisticsLevel, ACCESS_PREFIX, INDEX_ID_PREFIX,
+        canonical_names, distinct_per_column, extract_accesses, plan_indexes,
+        plan_indexes_with_join_order, rewrite_placeholders, Access, CatalogStats, ExecutedQuery,
+        IndexPlan, IndexSpec, JoinAlgo, JoinQuery, Planner, QueryPlan, RelationStats,
+        StatisticsLevel, ACCESS_PREFIX, INDEX_ID_PREFIX,
     },
     kermit_ds::{Relation, RelationHeader, TrieLevels, TupleView, Tuples},
     kermit_iters::JoinIterable,
@@ -142,8 +143,9 @@ impl Prepared {
 /// variable; extract one access per body atom; refuse a planner that reads more
 /// statistics than the catalog gathered; take each access's statistics (an
 /// unfiltered access is its relation's, a filtered one is counted by scanning
-/// the relation through its filter); plan the query of accesses; and turn that
-/// plan into index specs.
+/// the relation through its filter); plan the query of accesses (under
+/// [`TrieLevels::ProbeKeys`] the planner also chooses the join order); and turn
+/// that plan into index specs.
 ///
 /// An index is built in plan order, so no stored column order constrains the
 /// plan: the statistics carry no policy, and `planner` plans over them
@@ -191,7 +193,13 @@ pub fn prepare(
     let IndexPlan {
         query: executed,
         indexes,
-    } = plan_indexes(&access_query, &ordering, levels);
+    } = match levels {
+        | TrieLevels::ProbeKeys => {
+            let order = planner.join_order(&access_query.query, &ordering, &stats);
+            plan_indexes_with_join_order(&access_query, &ordering, &order)
+        },
+        | _ => plan_indexes(&access_query, &ordering, levels),
+    };
 
     // Counted here, untimed, for the report's `index_rows`, so reporting adds
     // no scan to the timed build. (A filtered build still counts before it
@@ -502,7 +510,8 @@ mod tests {
     use {
         super::*,
         kermit_algos::{
-            analyse, BinaryHashJoin, CardinalityOptimiser, CostBasedOptimiser, HashTriejoin,
+            analyse, BinaryHashJoin, CardinalityOptimiser, CostBasedJoinOrder, CostBasedOptimiser,
+            DerivedJoinOrder, HashTriejoin, JoinOrder, JoinOrderOptimiser, JoinOrdering,
             LeapfrogTriejoin, LexicographicOptimiser, QueryOptimiser, RewriteError,
         },
         kermit_ds::{Cardinality, Filter, HashIndex, HashTrie, RelationHeader, TreeTrie},
@@ -1661,5 +1670,136 @@ mod tests {
         )
         .unwrap();
         let _ = build::<TreeTrie>(&c, &probe);
+    }
+
+    // The pairing scenario: `tiny(C)`, `mid(B, C)`, `big(A, B)`. Under
+    // `LexicographicOptimiser`'s plan `[B, C, A]` the derived join order is
+    // `mid, tiny, big` and the System R search's is `tiny, mid, big`.
+
+    /// The scenario's three relations, gathered at `level`.
+    fn pairing_catalog(level: StatisticsLevel) -> Catalog {
+        let big = (0..5)
+            .flat_map(|a| (0..8).map(move |b| vec![a, b]))
+            .collect();
+        catalog_at(level, vec![
+            ("tiny", 1, vec![vec![0]]),
+            ("mid", 2, (0..8).map(|b| vec![b, b % 4]).collect()),
+            ("big", 2, big),
+        ])
+    }
+
+    fn pairing_query() -> JoinQuery { parse("Q(A, B, C) :- tiny(C), mid(B, C), big(A, B).") }
+
+    /// Each index spec's `(relation, levels)`, in index order.
+    fn joined(prepared: &Prepared) -> Vec<(&str, usize)> {
+        prepared
+            .indexes()
+            .iter()
+            .map(|spec| (spec.relation.as_str(), spec.levels))
+            .collect()
+    }
+
+    /// Plans like `lexicographic`, paired with the search for the join order:
+    /// the one combination whose own plan separates the derived rule from the
+    /// search.
+    struct LexicographicCostBased;
+
+    impl QueryOptimiser for LexicographicCostBased {
+        fn plan(&self, query: &JoinQuery, stats: &CatalogStats) -> QueryPlan {
+            LexicographicOptimiser.plan(query, stats)
+        }
+
+        fn default_join_ordering(&self) -> JoinOrdering { JoinOrdering::CostBased }
+    }
+
+    const DERIVED_ORDER: [(&str, usize); 3] = [("mid", 0), ("tiny", 1), ("big", 1)];
+    const SEARCHED_ORDER: [(&str, usize); 3] = [("tiny", 0), ("mid", 1), ("big", 1)];
+
+    #[test]
+    fn under_probe_keys_the_planner_chooses_the_join_order() {
+        let c = pairing_catalog(StatisticsLevel::ColumnDistinct);
+        let probe = |planner: &Planner| {
+            prepare(&c, &pairing_query(), planner, TrieLevels::ProbeKeys).unwrap()
+        };
+
+        let derived = probe(&lexicographic());
+        assert_eq!(joined(&derived), DERIVED_ORDER);
+        let searched = probe(&planner_of(LexicographicCostBased));
+        assert_eq!(joined(&searched), SEARCHED_ORDER);
+        let cost_based = probe(&planner_of(CostBasedOptimiser::default()));
+        assert_eq!(joined(&cost_based), SEARCHED_ORDER);
+
+        // The executed body names the indexes in join order.
+        for prepared in [&derived, &searched, &cost_based] {
+            let body: Vec<String> = prepared
+                .query()
+                .body
+                .iter()
+                .map(|atom| atom.name.clone())
+                .collect();
+            assert_eq!(body, ["#0", "#1", "#2"]);
+        }
+    }
+
+    #[test]
+    fn with_join_order_overrides_the_optimisers_default() {
+        let c = pairing_catalog(StatisticsLevel::ColumnDistinct);
+        let probe = |planner: &Planner| {
+            joined(&prepare(&c, &pairing_query(), planner, TrieLevels::ProbeKeys).unwrap())
+                .into_iter()
+                .map(|(relation, levels)| (relation.to_owned(), levels))
+                .collect::<Vec<_>>()
+        };
+        let own = |order: [(&str, usize); 3]| -> Vec<(String, usize)> {
+            order.iter().map(|&(r, l)| (r.to_owned(), l)).collect()
+        };
+
+        let derived =
+            Planner::with_join_order(Box::new(LexicographicCostBased), Box::new(DerivedJoinOrder));
+        assert_eq!(probe(&derived), own(DERIVED_ORDER));
+        let searched = Planner::with_join_order(
+            Box::new(LexicographicOptimiser),
+            Box::new(CostBasedJoinOrder::default()),
+        );
+        assert_eq!(probe(&searched), own(SEARCHED_ORDER));
+
+        // The search reads distinct counts the optimiser does not.
+        let thin = pairing_catalog(StatisticsLevel::TupleCounts);
+        assert!(matches!(
+            prepare(&thin, &pairing_query(), &searched, TrieLevels::ProbeKeys),
+            Err(JoinError::MissingStatistics {
+                required: StatisticsLevel::ColumnDistinct,
+                available: StatisticsLevel::TupleCounts,
+            })
+        ));
+    }
+
+    /// Counts the calls to `join_order`, answering the derived rule.
+    #[derive(Clone, Default)]
+    struct JoinOrderSpy {
+        calls: Rc<std::cell::Cell<usize>>,
+    }
+
+    impl JoinOrderOptimiser for JoinOrderSpy {
+        fn join_order(
+            &self, query: &JoinQuery, plan: &QueryPlan, stats: &CatalogStats,
+        ) -> JoinOrder {
+            self.calls.set(self.calls.get() + 1);
+            DerivedJoinOrder.join_order(query, plan, stats)
+        }
+    }
+
+    #[test]
+    fn other_policies_never_ask_for_a_join_order() {
+        let c = pairing_catalog(StatisticsLevel::TupleCounts);
+        let spy = JoinOrderSpy::default();
+        let planner =
+            Planner::with_join_order(Box::new(LexicographicOptimiser), Box::new(spy.clone()));
+        for levels in [TrieLevels::All, TrieLevels::JoinKeys] {
+            prepare(&c, &pairing_query(), &planner, levels).unwrap();
+            assert_eq!(spy.calls.get(), 0, "{levels:?}");
+        }
+        prepare(&c, &pairing_query(), &planner, TrieLevels::ProbeKeys).unwrap();
+        assert_eq!(spy.calls.get(), 1);
     }
 }
