@@ -7,13 +7,14 @@ import pytest
 from kermit_lab import defaults
 from kermit_lab.defaults import (
     SCOPED_AXIS_DEFAULTS,
+    SCOPED_JOIN_AXIS_DEFAULTS,
     apply_axis_defaults,
     apply_renamed_axis_values,
 )
 
 # The `data_structure` labels a report can carry, pinned on the Rust side by
 # `IndexStructure::axis_value`.
-STRUCTURES = ("TreeTrie", "ColumnTrie", "HashTrie")
+STRUCTURES = ("TreeTrie", "ColumnTrie", "HashTrie", "HashIndex")
 
 
 def test_ignores_absent_columns() -> None:
@@ -79,7 +80,7 @@ def test_every_default_fills_only_its_structure() -> None:
 
 def test_every_default_names_a_known_structure() -> None:
     """A misspelt structure would match no row, silently disabling its fill."""
-    for axis, data_structure in SCOPED_AXIS_DEFAULTS:
+    for axis, data_structure in [*SCOPED_AXIS_DEFAULTS, *SCOPED_JOIN_AXIS_DEFAULTS]:
         assert data_structure in STRUCTURES, (axis, data_structure)
 
 
@@ -90,6 +91,8 @@ def test_the_registries_are_scoped() -> None:
     with an `algorithm`), for planner axes every structure's joins share, and
     `BINARY_AXIS_DEFAULTS` fills every row, for properties of the binary that
     wrote the report. Neither may hold an optimization axis.
+    `SCOPED_JOIN_AXIS_DEFAULTS` is for structure-and-join axes, which one
+    structure's joins ran under a fixed value.
     `RENAMED_AXIS_VALUES` holds no default at all: it rewrites a value."""
     registries = sorted(
         name for name, value in vars(defaults).items()
@@ -97,7 +100,7 @@ def test_the_registries_are_scoped() -> None:
     )
     assert registries == [
         "BINARY_AXIS_DEFAULTS", "JOIN_AXIS_DEFAULTS", "RENAMED_AXIS_VALUES",
-        "SCOPED_AXIS_DEFAULTS",
+        "SCOPED_AXIS_DEFAULTS", "SCOPED_JOIN_AXIS_DEFAULTS",
     ]
     for registry in (defaults.JOIN_AXIS_DEFAULTS, defaults.BINARY_AXIS_DEFAULTS):
         assert not any(axis.startswith(("ds_", "algo_")) for axis in registry)
@@ -276,3 +279,40 @@ def test_column_orders_backfill_treats_an_unknown_schema_as_legacy() -> None:
         "column_orders": [pd.NA],
     })
     assert apply_axis_defaults(df)["column_orders"].iloc[0] == "stored"
+
+
+def test_join_order_back_fills_derived_on_hash_index_rows() -> None:
+    """Every hash-index join before the `join_order` axis ran the derived order.
+    An explicit value is kept, and a `bench ds` row (no algorithm) stays NaN."""
+    df = pd.DataFrame({
+        "data_structure": ["HashIndex", "HashIndex", "HashIndex"],
+        "algorithm": ["BinaryHashJoin", "BinaryHashJoin", pd.NA],
+        "join_order": pd.Series([pd.NA, "cost-based", pd.NA], dtype="object"),
+    })
+    out = apply_axis_defaults(df)
+    assert out["join_order"].iloc[0] == "derived"
+    assert out["join_order"].iloc[1] == "cost-based"
+    assert pd.isna(out["join_order"].iloc[2])
+    assert pd.isna(df["join_order"].iloc[0]), "the caller's frame is untouched"
+    assert SCOPED_JOIN_AXIS_DEFAULTS == {("join_order", "HashIndex"): "derived"}
+
+
+def test_join_order_is_not_back_filled_on_other_structures() -> None:
+    """The fill is keyed on the structure as well as the join: no other
+    structure ran the hash index's order, and an engine row names neither a
+    structure nor an algorithm. With no algorithm column there are no join
+    rows to fill at all."""
+    df = pd.DataFrame({
+        "data_structure": ["TreeTrie", "ColumnTrie", "HashTrie", pd.NA],
+        "algorithm": ["LeapfrogTriejoin", "LeapfrogTriejoin", "HashTriejoin", pd.NA],
+        "system": ["kermit", "kermit", "kermit", "duckdb"],
+        "join_order": pd.Series([pd.NA] * 4, dtype="object"),
+    })
+    out = apply_axis_defaults(df)
+    assert out["join_order"].isna().all()
+
+    no_algorithm = pd.DataFrame({
+        "data_structure": ["HashIndex"],
+        "join_order": pd.Series([pd.NA], dtype="object"),
+    })
+    assert pd.isna(apply_axis_defaults(no_algorithm)["join_order"].iloc[0])

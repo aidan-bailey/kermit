@@ -10,14 +10,16 @@ Every optimization-axis default is scoped to the data structure that has the
 axis (`SCOPED_AXIS_DEFAULTS`). A row of any other structure keeps NaN, which
 is what lets `presets.ablation` leave those structures out. A
 structure-blind fill once stamped HashTrie's axes on TreeTrie and ColumnTrie
-rows, so the ablations charted the sorted tries as "sip" (#85). Three other
+rows, so the ablations charted the sorted tries as "sip" (#85). Four other
 registries sit beside it. `JOIN_AXIS_DEFAULTS` is scoped to join rows: it
 holds planner axes every structure's joins share, and a `bench ds` row, which
 joins nothing, keeps NaN. `BINARY_AXIS_DEFAULTS` fills every row: it holds
 properties of the binary that wrote the report, such as its allocator, which
 were the same for every row a pre-axis binary wrote. A third,
-`RENAMED_AXIS_VALUES`, rewrites a value a later change renamed; the loader
-applies it even without back-filling.
+`SCOPED_JOIN_AXIS_DEFAULTS`, is scoped to one structure's join rows: it holds
+a join axis that every join of that structure ran under one value, the hash
+index's `join_order`. A fourth, `RENAMED_AXIS_VALUES`, rewrites a value a
+later change renamed; the loader applies it even without back-filling.
 
 See `docs/specs/bench-report-schema.md` ("Standard axis prefixes").
 """
@@ -62,6 +64,17 @@ SCOPED_AXIS_DEFAULTS: dict[tuple[str, str], object] = {
     # TreeTrie has no entry: its seek was linear until 9604293 (#67) and
     # binary after, and a report cannot tell which side it came from (#80).
     ("ds_layout_seek", "ColumnTrie"): "binary",
+}
+
+
+# (axis column, data_structure) -> value to substitute for NaN on that
+# structure's *join* rows only (rows with an `algorithm`). Every hash-index
+# join before the `join_order` axis ran the derived order, which is what
+# `DerivedJoinOrder` computes. A `bench ds` row has no algorithm, so it keeps
+# NaN.
+SCOPED_JOIN_AXIS_DEFAULTS: dict[tuple[str, str], object] = {
+    # The hash index's join order before the axis was the derived one.
+    ("join_order", "HashIndex"): "derived",
 }
 
 
@@ -133,9 +146,10 @@ def apply_axis_defaults(df: pd.DataFrame) -> pd.DataFrame:
     whose ``algorithm`` is set and whose ``schema_version`` is below 5, so a
     frame without the column a default keys
     on is left alone by it. A binary default (:data:`BINARY_AXIS_DEFAULTS`)
-    fills every row. Only columns present in ``df`` are touched; absent
-    columns are ignored. Mutates a copy, leaving the caller's frame
-    unchanged.
+    fills every row. A scoped join default (:data:`SCOPED_JOIN_AXIS_DEFAULTS`)
+    fills only the join rows of its structure. Only columns present in ``df``
+    are touched; absent columns are ignored. Mutates a copy, leaving the
+    caller's frame unchanged.
     """
     out = df.copy()
     for col, default in BINARY_AXIS_DEFAULTS.items():
@@ -153,4 +167,12 @@ def apply_axis_defaults(df: pd.DataFrame) -> pd.DataFrame:
             # `isin`, not `==`: a missing data_structure must not match.
             on_structure = out["data_structure"].isin([data_structure])
             out[col] = out[col].mask(out[col].isna() & on_structure, default)
+    if "algorithm" in out.columns:
+        for (col, data_structure), default in SCOPED_JOIN_AXIS_DEFAULTS.items():
+            if col in out.columns:
+                # Join rows only: a `bench ds` row has no algorithm.
+                on_structure = out["data_structure"].isin([data_structure])
+                joined = out["algorithm"].notna()
+                filled = out[col].isna() & on_structure & joined
+                out[col] = out[col].mask(filled, default)
     return out
