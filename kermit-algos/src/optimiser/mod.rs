@@ -65,6 +65,11 @@ pub trait QueryOptimiser {
     /// so the default (tuple counts, which cost nothing) is right for any
     /// optimiser that reads only [`CatalogStats::tuples`].
     fn required_statistics(&self) -> StatisticsLevel { StatisticsLevel::TupleCounts }
+
+    /// The join ordering [`Planner::new`] pairs with this optimiser for the
+    /// binary hash join, which reads it under `TrieLevels::ProbeKeys` only:
+    /// the derived rule unless the optimiser overrides it.
+    fn default_join_ordering(&self) -> JoinOrdering { JoinOrdering::Derived }
 }
 
 /// The available query optimisers.
@@ -131,6 +136,18 @@ mod optimiser_enum_tests {
                 | Optimiser::CostBased => StatisticsLevel::ColumnDistinct,
             };
             assert_eq!(v.instantiate().required_statistics(), want, "{v:?}");
+        }
+    }
+
+    /// Each optimiser names the join ordering `Planner::new` pairs with it.
+    #[test]
+    fn each_optimiser_names_its_default_join_ordering() {
+        for v in Optimiser::value_variants() {
+            let want = match v {
+                | Optimiser::Lexicographic | Optimiser::Cardinality => JoinOrdering::Derived,
+                | Optimiser::CostBased => JoinOrdering::CostBased,
+            };
+            assert_eq!(v.instantiate().default_join_ordering(), want, "{v:?}");
         }
     }
 }

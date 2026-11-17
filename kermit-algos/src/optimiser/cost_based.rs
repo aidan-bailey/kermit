@@ -5,7 +5,8 @@ use {
         analysis::analyse,
         optimiser::{
             estimate::{containment_divisor, AtomStats},
-            CardinalityOptimiser, CatalogStats, QueryOptimiser, QueryPlan, StatisticsLevel,
+            CardinalityOptimiser, CatalogStats, JoinOrdering, QueryOptimiser, QueryPlan,
+            StatisticsLevel,
         },
     },
     kermit_parser::JoinQuery,
@@ -90,6 +91,8 @@ impl QueryOptimiser for CostBasedOptimiser {
     }
 
     fn required_statistics(&self) -> StatisticsLevel { StatisticsLevel::ColumnDistinct }
+
+    fn default_join_ordering(&self) -> JoinOrdering { JoinOrdering::CostBased }
 }
 
 /// The one-variable set `{b}`, `b` a variable's bit (see [`key_bits`]). Sets
