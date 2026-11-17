@@ -18,6 +18,7 @@
 mod cardinality;
 mod cost_based;
 mod estimate;
+mod join_order;
 mod lexicographic;
 mod ordering;
 mod plan;
@@ -27,6 +28,7 @@ mod stats;
 pub use {
     cardinality::CardinalityOptimiser,
     cost_based::CostBasedOptimiser,
+    join_order::{JoinOrder, JoinOrderError, JoinOrderOptimiser},
     lexicographic::LexicographicOptimiser,
     ordering::order_by_rank,
     plan::{PlanError, QueryPlan},
