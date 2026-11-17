@@ -3,8 +3,10 @@
 //! Kermit separates planning from execution. A [`QueryOptimiser`] consumes
 //! a query of accesses (see `kermit_algos::extract_accesses`) plus
 //! per-relation statistics ([`CatalogStats`]) and produces a [`QueryPlan`].
-//! A [`Planner`] holds an optimiser; `kermit::db` passes one where it used
-//! to pass a bare optimiser. Join algorithms (`JoinAlgo::join_for_each`)
+//! A [`Planner`] holds a variable-order optimiser and a join-order
+//! optimiser (asked under `TrieLevels::ProbeKeys` only, by
+//! `kermit::db::prepare`); `kermit::db` passes one where it used to pass a
+//! bare optimiser. Join algorithms (`JoinAlgo::join_for_each`)
 //! execute the plan. Every permutation of the variables is a valid plan,
 //! since each index is built with its columns in plan order (see
 //! [`order_by_rank`]); [`crate::ExecutedQuery::new`] still checks it with
