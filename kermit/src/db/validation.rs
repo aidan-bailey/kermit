@@ -71,13 +71,14 @@ pub enum JoinError {
         /// The unbound variable.
         variable: String,
     },
-    /// The query optimiser reads statistics the catalog was not built with.
+    /// The planner reads statistics the catalog was not built with: its
+    /// variable-order optimiser or its join-order optimiser asks for more.
     /// A library-usage error, not a malformed query: build the
-    /// [`Catalog`](super::Catalog) at the optimiser's
-    /// [`required_statistics`](kermit_algos::QueryOptimiser::required_statistics),
+    /// [`Catalog`](super::Catalog) at the planner's
+    /// [`required_statistics`](kermit_algos::Planner::required_statistics),
     /// as the CLI always does.
     MissingStatistics {
-        /// What the optimiser reads.
+        /// What the planner reads.
         required: StatisticsLevel,
         /// What the catalog gathered.
         available: StatisticsLevel,
@@ -129,8 +130,8 @@ impl fmt::Display for JoinError {
                 available,
             } => write!(
                 f,
-                "the query optimiser reads {required}, but the catalog gathered only {available}; \
-                 build the catalog at the optimiser's required statistics"
+                "the planner reads {required}, but the catalog gathered only {available}; build \
+                 the catalog at the planner's required statistics"
             ),
         }
     }
@@ -534,8 +535,8 @@ mod tests {
                 required: StatisticsLevel::ColumnDistinct,
                 available: StatisticsLevel::TupleCounts,
             }),
-            "the query optimiser reads per-column distinct counts, but the catalog gathered only \
-             tuple counts; build the catalog at the optimiser's required statistics"
+            "the planner reads per-column distinct counts, but the catalog gathered only tuple \
+             counts; build the catalog at the planner's required statistics"
         );
     }
 }
