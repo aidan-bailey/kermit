@@ -61,7 +61,7 @@ The 4-cycle shaped like LSQB `q2`, as `worked_example_join_orders` (`kermit-algo
 
 The derived order under the variable order P1, P2, Cm, Po is `[0, 1, 2, 3]`: it probes `comment_hascreator_person` by its person (key lengths `[0, 1, 1, 2]`) and costs 1,000 + 100,000 + 20,000 + 200 = 121,200. The search's order is `[3, 2, 1, 0]`: it drives from the posts, probes `comment_replyof_post` by its post (Po; key lengths `[0, 1, 1, 2]`, V′ = P2, Po, Cm, P1) and costs 1,000 + 2,000 + 2,000 + 200 = 5,200, the cheapest order without a Cartesian product.
 
-A second example, `a_disconnected_query_joins_each_component_whole`, may follow in two sentences: `Q(A, B, D) :- r(A), s(A, B), u(D).` with `r` 1 tuple, `s` 1,000 tuples (10 distinct A) and `u` 50 tuples joins `u`, then `r` across the cross product (key length 0), then `s` on A: order `[2, 0, 1]`, key lengths `[0, 0, 1]`, cost 50 + 50 + 5,000 = 5,100. The interleaved `[0, 2, 1]` (`r`, `u`, `s`) costs 5,051, but the extension rule forbids it, since a cross product is taken only when no unjoined atom shares a variable with the joined ones and `s` shares A with `r`.
+A second example, pinned by `a_disconnected_query_joins_each_component_whole`: `Q(A, B, D) :- r(A), s(A, B), u(D).` with `r` 1 tuple, `s` 1,000 tuples (10 distinct A) and `u` 50 tuples joins `u`, then `r` across the cross product (key length 0), then `s` on A: order `[2, 0, 1]`, key lengths `[0, 0, 1]`, cost 50 + 50 + 5,000 = 5,100. The interleaved `[0, 2, 1]` (`r`, `u`, `s`) costs 5,051, but the extension rule forbids it, since a cross product is taken only when no unjoined atom shares a variable with the joined ones and `s` shares A with `r`.
 
 ## Index orders
 
