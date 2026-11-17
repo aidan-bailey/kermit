@@ -1097,6 +1097,7 @@ mod tests {
         };
         let planner = PlannerArgs {
             optimiser: kermit_algos::Optimiser::Lexicographic,
+            join_order: None,
         };
         let prepared = workload
             .prepare(&planner.instantiate(), &[kermit_ds::TrieLevels::All])

@@ -1,13 +1,14 @@
 //! CLI option groups for the optimisation axes (`--ds-layout-*`,
-//! `--ds-config`, `--ds-build`), the planner (`--optimiser`), and the
-//! places the Layout products are monomorphised: `with_hash_trie_layout!`,
-//! `with_hash_index_layout!` and `with_sorted_trie_layout!`.
+//! `--ds-config`, `--ds-build`), the planner (`--optimiser`, `--join-order`),
+//! and the places the Layout products are monomorphised:
+//! `with_hash_trie_layout!`, `with_hash_index_layout!` and
+//! `with_sorted_trie_layout!`.
 
 use {
     crate::IndexStructureSelector,
     clap::{Args, ValueEnum},
     kermit::engine::EngineKind,
-    kermit_algos::{Optimiser, Planner},
+    kermit_algos::{JoinOrdering, Optimiser, Planner, QueryOptimiser},
     kermit_ds::{
         ChildCapacity, ColumnTrieBuildMode, ExpansionPolicy, HashTrieBuildMode, HashTrieConfig,
         IndexStructure, LevelPolicy, LoadFactor, PruningPolicy, RootCapacity, SeekStrategy,
@@ -17,7 +18,8 @@ use {
     std::fmt,
 };
 
-/// How a join is planned: the optimiser. Flattened into `join`,
+/// How a join is planned: the optimiser and the binary hash join's join
+/// order (`--join-order`). Flattened into `join`,
 /// `bench join` and `bench run`; `bench ds` joins nothing and has no such
 /// flag. There is no column-order flag: a query builds each of its indexes
 /// with the columns in its plan's order, so the planner is free to choose
@@ -28,6 +30,11 @@ pub(crate) struct PlannerArgs {
     /// `-o` belongs to `--output`.
     #[arg(long, value_enum, default_value_t = Optimiser::Lexicographic)]
     pub(crate) optimiser: Optimiser,
+    /// Join-order optimiser for the binary hash join (the hash-index cell).
+    /// Unset, it follows --optimiser: cost-based for cost-based, derived
+    /// otherwise.
+    #[arg(long = "join-order", value_enum)]
+    pub(crate) join_order: Option<JoinOrdering>,
 }
 
 impl PlannerArgs {
@@ -35,15 +42,40 @@ impl PlannerArgs {
     /// each command instantiates its own: `bench run` prepares every
     /// benchmark it runs with one, and `join` and `bench join` plan their
     /// one query with another.
-    pub(crate) fn instantiate(self) -> Planner { Planner::new(self.optimiser.instantiate()) }
+    pub(crate) fn instantiate(self) -> Planner {
+        Planner::with_join_order(
+            self.optimiser.instantiate(),
+            self.join_ordering().instantiate(),
+        )
+    }
+
+    /// The join ordering these flags select: `--join-order`, else the
+    /// optimiser's own default.
+    pub(crate) fn join_ordering(self) -> JoinOrdering {
+        self.join_order
+            .unwrap_or_else(|| self.optimiser.instantiate().default_join_ordering())
+    }
+
+    /// The flags the user passed that only some structures have:
+    /// `--join-order` when it was given, nothing when it was left to the
+    /// optimiser's default, so a run that leaves it unset never errors.
+    pub(crate) fn given(&self) -> Vec<DsFlag> {
+        if self.join_order.is_some() {
+            vec![DsFlag::JoinOrder]
+        } else {
+            Vec::new()
+        }
+    }
 }
 
-/// One `--ds-*` flag. Each sets an axis that only some index structures
-/// have, so a flag given for a run with none of them would be silently
-/// ignored. Two checks rule that out, both reading
+/// One `--ds-*` flag, and `--join-order`. Each sets an axis that only some
+/// index structures have, so a flag given for a run with none of them would
+/// be silently ignored. Two checks rule that out, both reading
 /// [`DsFlag::structures`]: [`DsChoices::resolve`] against the structures
 /// `-i` selects, and `resolve_sweep` (`bench/run.rs`) against the cells
 /// left once `-a` has narrowed a `bench run` sweep (#86).
+/// [`DsFlag::JoinOrder`] is the one variant that is not a `--ds-*` flag but
+/// is checked by the same two functions.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub(crate) enum DsFlag {
     /// `--ds-layout-hasher`.
@@ -61,6 +93,9 @@ pub(crate) enum DsFlag {
     /// `--ds-build <structure>=…`: one per pair, each reaching only its
     /// structure.
     Build(IndexStructure),
+    /// `--join-order`: the binary hash join's join order, which only the
+    /// hash index runs.
+    JoinOrder,
 }
 
 impl DsFlag {
@@ -92,6 +127,7 @@ impl DsFlag {
             // The hash index is built one way, so `--ds-build` has no key for
             // it: `BuildChoices::given` never yields this flag.
             | Self::Build(IndexStructure::HashIndex) => &[],
+            | Self::JoinOrder => &[IndexStructure::HashIndex],
         }
     }
 
@@ -116,6 +152,7 @@ impl fmt::Display for DsFlag {
             | Self::LayoutSeek => f.write_str("--ds-layout-seek"),
             | Self::Config => f.write_str("--ds-config"),
             | Self::Build(ds) => write!(f, "--ds-build {}", cli_name(*ds)),
+            | Self::JoinOrder => f.write_str("--join-order"),
         }
     }
 }
@@ -611,6 +648,15 @@ pub(crate) fn validate_layout_choices(
     indexstructure: IndexStructureSelector, layout: &LayoutChoices,
 ) -> anyhow::Result<()> {
     validate_ds_flags(indexstructure, &layout.given())
+}
+
+/// Rejects `--join-order` on a run whose `-i` selects no hash index, the
+/// only structure the binary hash join's join order reaches. `all` passes
+/// here; see [`validate_ds_flags`].
+pub(crate) fn validate_planner_choices(
+    indexstructure: IndexStructureSelector, planner: &PlannerArgs,
+) -> anyhow::Result<()> {
+    validate_ds_flags(indexstructure, &planner.given())
 }
 
 /// Monomorphises `$body` over the `HashTrie` Layout cell selected at
@@ -2444,6 +2490,142 @@ mod tests {
             &BuildChoices::default(),
         )
         .is_err());
+    }
+
+    #[derive(Parser)]
+    struct PlannerCli {
+        #[command(flatten)]
+        planner: PlannerArgs,
+    }
+
+    #[test]
+    fn join_order_flag_parses_its_two_values() {
+        let parse = |args: &[&str]| {
+            PlannerCli::try_parse_from(std::iter::once("kermit").chain(args.iter().copied()))
+        };
+        let cli = parse(&["--join-order", "derived"]).unwrap();
+        assert_eq!(cli.planner.join_order, Some(JoinOrdering::Derived));
+        let cli = parse(&["--join-order", "cost-based"]).unwrap();
+        assert_eq!(cli.planner.join_order, Some(JoinOrdering::CostBased));
+        let cli = parse(&[]).unwrap();
+        assert_eq!(cli.planner.join_order, None);
+        assert_eq!(cli.planner.optimiser, Optimiser::Lexicographic);
+        assert!(parse(&["--join-order", "bogus"]).is_err());
+    }
+
+    fn planner_args(optimiser: Optimiser, join_order: Option<JoinOrdering>) -> PlannerArgs {
+        PlannerArgs {
+            optimiser,
+            join_order,
+        }
+    }
+
+    #[test]
+    fn join_ordering_follows_the_optimiser_unless_the_flag_is_given() {
+        for optimiser in Optimiser::value_variants() {
+            let expected = if *optimiser == Optimiser::CostBased {
+                JoinOrdering::CostBased
+            } else {
+                JoinOrdering::Derived
+            };
+            assert_eq!(planner_args(*optimiser, None).join_ordering(), expected);
+        }
+        assert_eq!(
+            planner_args(Optimiser::CostBased, Some(JoinOrdering::Derived)).join_ordering(),
+            JoinOrdering::Derived
+        );
+        assert_eq!(
+            planner_args(Optimiser::Lexicographic, Some(JoinOrdering::CostBased)).join_ordering(),
+            JoinOrdering::CostBased
+        );
+    }
+
+    #[test]
+    fn instantiate_plans_with_the_resolved_join_ordering() {
+        use kermit_algos::StatisticsLevel;
+        assert_eq!(
+            planner_args(Optimiser::Lexicographic, None)
+                .instantiate()
+                .required_statistics(),
+            StatisticsLevel::TupleCounts
+        );
+        assert_eq!(
+            planner_args(Optimiser::Lexicographic, Some(JoinOrdering::CostBased))
+                .instantiate()
+                .required_statistics(),
+            StatisticsLevel::ColumnDistinct
+        );
+        assert_eq!(
+            planner_args(Optimiser::CostBased, Some(JoinOrdering::Derived))
+                .instantiate()
+                .required_statistics(),
+            StatisticsLevel::ColumnDistinct
+        );
+    }
+
+    #[test]
+    fn given_names_the_join_order_flag_only_when_it_was_passed() {
+        assert!(planner_args(Optimiser::Lexicographic, None)
+            .given()
+            .is_empty());
+        assert!(planner_args(Optimiser::CostBased, None).given().is_empty());
+        assert_eq!(
+            planner_args(Optimiser::Lexicographic, Some(JoinOrdering::Derived)).given(),
+            vec![DsFlag::JoinOrder]
+        );
+    }
+
+    #[test]
+    fn the_join_order_flag_reaches_only_the_hash_index() {
+        assert_eq!(DsFlag::JoinOrder.structures(), &[IndexStructure::HashIndex]);
+        assert_eq!(DsFlag::JoinOrder.to_string(), "--join-order");
+        assert_eq!(DsFlag::JoinOrder.structures_label(), "hash-index");
+        assert_eq!(
+            unreached_flag(&[DsFlag::JoinOrder], &[
+                IndexStructure::TreeTrie,
+                IndexStructure::HashTrie
+            ]),
+            Some(DsFlag::JoinOrder)
+        );
+        assert_eq!(
+            unreached_flag(&[DsFlag::JoinOrder], &[IndexStructure::HashIndex]),
+            None
+        );
+    }
+
+    #[test]
+    fn validate_planner_choices_refuses_join_order_without_a_hash_index() {
+        let given = planner_args(Optimiser::Lexicographic, Some(JoinOrdering::Derived));
+        for selector in [
+            IndexStructureSelector::HashIndex,
+            IndexStructureSelector::All,
+        ] {
+            assert!(validate_planner_choices(selector, &given).is_ok());
+        }
+        for selector in [
+            IndexStructureSelector::TreeTrie,
+            IndexStructureSelector::ColumnTrie,
+            IndexStructureSelector::HashTrie,
+        ] {
+            let err = validate_planner_choices(selector, &given).unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                format!(
+                    "--join-order is only valid with --indexstructure hash-index (or all); got \
+                     --indexstructure {selector:?}"
+                )
+            );
+        }
+        let unset = planner_args(Optimiser::Lexicographic, None);
+        for selector in [
+            IndexStructureSelector::TreeTrie,
+            IndexStructureSelector::ColumnTrie,
+            IndexStructureSelector::HashTrie,
+            IndexStructureSelector::HashIndex,
+            IndexStructureSelector::All,
+        ] {
+            assert!(validate_planner_choices(selector, &unset).is_ok());
+        }
     }
 
     #[test]
