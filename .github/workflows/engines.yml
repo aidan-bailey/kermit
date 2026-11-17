@@ -47,3 +47,4 @@ jobs:
       - run: cargo test -p kermit --features "$ENGINE_FEATURES" --test engine_oracle
       - run: cargo test -p kermit --features "$ENGINE_FEATURES" --bin kermit
       - run: cargo test -p kermit --features "$ENGINE_FEATURES" --test cli_engines
+      - run: cargo test -p kermit --features "$ENGINE_FEATURES" --test cli_join_order_choice
