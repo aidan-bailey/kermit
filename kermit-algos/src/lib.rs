@@ -13,10 +13,12 @@
 //! projection of its relation, so that constants and repeated variables
 //! become a filter applied when an index is built; `analysis`, the
 //! canonical variable numbering that planners and executors must agree on;
-//! `join_order`, which reads a plan as a left-deep join order; and
-//! `index_plan`, which runs after planning, orders each access's columns
-//! by the plan and merges identical accesses into the indexes a query
-//! builds. `optimiser` plans a [`QueryPlan`]. The remaining three are the
+//! `probe_plan`, which turns a left-deep join order into each atom's probe
+//! keys and the reordered plan V′; and `index_plan`, which runs after
+//! planning, orders each access's columns by the plan and merges identical
+//! accesses into the indexes a query builds. `optimiser` plans a
+//! [`QueryPlan`] and, for the binary hash join, a [`JoinOrder`]
+//! ([`JoinOrderOptimiser`]). The remaining three are the
 //! iterator families, `sorted` (over
 //! [`TrieIterable`](kermit_iters::TrieIterable)), `hash` (over
 //! [`HashTrieIterable`](kermit_iters::HashTrieIterable)) and `keyed` (over
@@ -52,14 +54,16 @@ pub use {
     analysis::{analyse, canonical_names, QueryAnalysis},
     executed::{ExecutedQuery, ExecutedQueryError},
     hash::HashTriejoin,
-    index_plan::{plan_indexes, IndexPlan, IndexSpec, INDEX_ID_PREFIX},
+    index_plan::{
+        plan_indexes, plan_indexes_with_join_order, IndexPlan, IndexSpec, INDEX_ID_PREFIX,
+    },
     join_algo::JoinAlgo,
     kermit_parser::JoinQuery,
     keyed::BinaryHashJoin,
     optimiser::{
         distinct_per_column, order_by_rank, CardinalityOptimiser, CatalogStats, CostBasedOptimiser,
-        LexicographicOptimiser, Optimiser, PlanError, Planner, QueryOptimiser, QueryPlan,
-        RelationStats, StatisticsLevel,
+        DerivedJoinOrder, JoinOrder, JoinOrderError, JoinOrderOptimiser, LexicographicOptimiser,
+        Optimiser, PlanError, Planner, QueryOptimiser, QueryPlan, RelationStats, StatisticsLevel,
     },
     placeholder_rewrite::rewrite_placeholders,
     sorted::LeapfrogTriejoin,
@@ -132,5 +136,43 @@ mod join_algorithm_tests {
             .get_name()
             .to_owned();
         assert_eq!(name, "binary-hash-join");
+    }
+}
+
+#[cfg(test)]
+mod join_order_facade_tests {
+    use crate::{
+        extract_accesses, plan_indexes_with_join_order, rewrite_placeholders, CatalogStats,
+        DerivedJoinOrder, JoinOrder, JoinOrderError, JoinOrderOptimiser, JoinQuery, QueryPlan,
+    };
+
+    /// The seam is reachable from the crate root alone: the derived rule
+    /// gives the body order, an index plan follows it, and a bad order is
+    /// refused.
+    #[test]
+    fn the_facade_names_the_join_order_seam() {
+        let query: JoinQuery = "Q(X, Y, Z) :- R(X, Y), S(Y, Z), T(X, Z)."
+            .parse()
+            .expect("parse");
+        let accesses = extract_accesses(&rewrite_placeholders(query)).expect("extract");
+        let plan = QueryPlan {
+            variable_ordering: vec![0, 1, 2],
+        };
+
+        let order: JoinOrder =
+            DerivedJoinOrder.join_order(&accesses.query, &plan, &CatalogStats::default());
+        assert_eq!(order.atoms(), &[0, 1, 2]);
+
+        let planned = plan_indexes_with_join_order(&accesses, &plan, &order);
+        let levels: Vec<usize> = planned.indexes.iter().map(|spec| spec.levels).collect();
+        assert_eq!(levels, vec![0, 1, 2]);
+
+        assert_eq!(
+            JoinOrder::new(vec![0]).validate(&accesses.query),
+            Err(JoinOrderError::Length {
+                atoms: 1,
+                body: 3
+            })
+        );
     }
 }

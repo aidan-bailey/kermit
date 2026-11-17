@@ -14,6 +14,12 @@
 //! the [`crate::ExecutedQuery`] a join accepts.
 //! The canonical variable numbering both sides agree on is not a planning
 //! decision and lives one level up, in [`crate::analysis`].
+//!
+//! A [`JoinOrderOptimiser`] consumes the same access query, the variable
+//! order a [`QueryOptimiser`] chose and [`CatalogStats`], and produces a
+//! [`JoinOrder`]: the left-deep order in which the binary hash join joins
+//! the atoms. [`DerivedJoinOrder`] is the rule that has always read it off
+//! the variable order; the binary hash join's planning asks for one.
 
 mod cardinality;
 mod cost_based;
