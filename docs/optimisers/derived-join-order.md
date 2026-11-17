@@ -19,7 +19,7 @@ while some atom is unjoined:
         bound (pure filters, probed as soon as their key is complete)
 ```
 
-The rule reads only the atoms' variables and the plan, never data. `DerivedJoinOrder::join_order` calls `derived_order` and ignores `stats`; it requires tuple counts only (the provided `required_statistics`). The key and V′ computation is not part of the rule: it lives in [`kermit-algos/src/probe_plan.rs`](../../kermit-algos/src/probe_plan.rs) and is shared by every join-order optimiser (link [`binary-hash-join.md`](../algorithms/binary-hash-join.md#where-the-join-order-comes-from)).
+The rule reads only the atoms' variables and the plan, never data. `DerivedJoinOrder::join_order` calls `derived_order` and ignores `stats`; it requires tuple counts only (the provided `required_statistics`). The key and V′ computation is not part of the rule: it lives in [`kermit-algos/src/probe_plan.rs`](../../kermit-algos/src/probe_plan.rs) and is shared by every join-order optimiser (see [`binary-hash-join.md`](../algorithms/binary-hash-join.md), "Where the join order comes from").
 
 ## Statistics consumed
 
