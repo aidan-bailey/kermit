@@ -2,8 +2,9 @@ mod common;
 
 use {
     kermit_algos::{
-        BinaryHashJoin, CardinalityOptimiser, CostBasedOptimiser, HashTriejoin, LeapfrogTriejoin,
-        LexicographicOptimiser,
+        BinaryHashJoin, CardinalityOptimiser, CatalogStats, CostBasedOptimiser, HashTriejoin,
+        JoinOrdering, JoinQuery, LeapfrogTriejoin, LexicographicOptimiser, Planner, QueryOptimiser,
+        QueryPlan, StatisticsLevel,
     },
     kermit_ds::{
         define_build_mode_provider, define_config_provider, BinarySeek, ChildCapacity, ColumnTrie,
@@ -917,7 +918,11 @@ define_multiway_join_test_suite_for_build_mode!(
 // in join order and each index is keyed on the variables the atoms before it
 // bind. It has no Layout beyond the hasher, no Config and no BuildMode, so
 // the cells are the two hashers under every optimiser. Every variable order
-// is covered separately by `all_orders.rs`.
+// is covered separately by `all_orders.rs`. `CostBasedOptimiser` pairs the
+// search's join order with its variable plan, the others the derived rule; the
+// two test-only optimisers below pair each variable plan with the other join
+// order, so every one of the four hash-index combinations of (variable plan,
+// join order) runs the 16 patterns.
 type HashIndexSip = HashIndex<SipHashStrategy>;
 type HashIndexFx = HashIndex<FxHashStrategy>;
 define_multiway_join_test_suite!(HashIndexSip, BinaryHashJoin, LexicographicOptimiser);
@@ -926,3 +931,62 @@ define_multiway_join_test_suite!(HashIndexSip, BinaryHashJoin, CostBasedOptimise
 define_multiway_join_test_suite!(HashIndexFx, BinaryHashJoin, LexicographicOptimiser);
 define_multiway_join_test_suite!(HashIndexFx, BinaryHashJoin, CardinalityOptimiser);
 define_multiway_join_test_suite!(HashIndexFx, BinaryHashJoin, CostBasedOptimiser);
+
+/// Plans like [`CostBasedOptimiser`] but keeps the derived join order: the
+/// search's variable plan with the old join order.
+#[derive(Default)]
+struct CostBasedDerivedJoins;
+
+impl QueryOptimiser for CostBasedDerivedJoins {
+    fn plan(&self, query: &JoinQuery, stats: &CatalogStats) -> QueryPlan {
+        CostBasedOptimiser::default().plan(query, stats)
+    }
+
+    fn required_statistics(&self) -> StatisticsLevel { StatisticsLevel::ColumnDistinct }
+
+    fn default_join_ordering(&self) -> JoinOrdering { JoinOrdering::Derived }
+}
+
+/// Plans like [`LexicographicOptimiser`] but pairs the search's join order:
+/// the old variable plan with the search's join order. It leaves
+/// `required_statistics` at the default, so the planner's `ColumnDistinct`
+/// can only come from the join order.
+#[derive(Default)]
+struct LexicographicCostBasedJoins;
+
+impl QueryOptimiser for LexicographicCostBasedJoins {
+    fn plan(&self, query: &JoinQuery, stats: &CatalogStats) -> QueryPlan {
+        LexicographicOptimiser.plan(query, stats)
+    }
+
+    fn default_join_ordering(&self) -> JoinOrdering { JoinOrdering::CostBased }
+}
+
+define_multiway_join_test_suite!(HashIndexSip, BinaryHashJoin, CostBasedDerivedJoins);
+define_multiway_join_test_suite!(HashIndexFx, BinaryHashJoin, CostBasedDerivedJoins);
+define_multiway_join_test_suite!(HashIndexSip, BinaryHashJoin, LexicographicCostBasedJoins);
+define_multiway_join_test_suite!(HashIndexFx, BinaryHashJoin, LexicographicCostBasedJoins);
+
+#[test]
+fn the_test_only_optimisers_pair_as_named() {
+    assert_eq!(
+        CostBasedDerivedJoins.default_join_ordering(),
+        JoinOrdering::Derived
+    );
+    assert_eq!(
+        LexicographicCostBasedJoins.default_join_ordering(),
+        JoinOrdering::CostBased
+    );
+    assert_eq!(
+        Planner::new(Box::new(CostBasedDerivedJoins)).required_statistics(),
+        StatisticsLevel::ColumnDistinct
+    );
+    assert_eq!(
+        Planner::new(Box::new(LexicographicCostBasedJoins)).required_statistics(),
+        StatisticsLevel::ColumnDistinct
+    );
+    assert_eq!(
+        Planner::new(Box::new(LexicographicOptimiser)).required_statistics(),
+        StatisticsLevel::TupleCounts
+    );
+}
