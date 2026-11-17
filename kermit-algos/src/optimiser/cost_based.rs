@@ -645,7 +645,7 @@ pub(in crate::optimiser) mod tests {
     /// A 64-bit linear congruential generator (Knuth's MMIX constants), as
     /// `kermit/tests/common/oracle.rs` has: seeded, so a failing case
     /// reproduces, with no new dependency.
-    struct Lcg(u64);
+    pub(in crate::optimiser) struct Lcg(pub(in crate::optimiser) u64);
 
     impl Lcg {
         fn next(&mut self) -> u64 {
@@ -657,15 +657,17 @@ pub(in crate::optimiser) mod tests {
         }
 
         /// A value in `0..n`.
-        fn below(&mut self, n: usize) -> usize { (self.next() % n as u64) as usize }
+        pub(in crate::optimiser) fn below(&mut self, n: usize) -> usize {
+            (self.next() % n as u64) as usize
+        }
     }
 
     /// Relations as `(name, tuples, per-column distinct counts)`.
-    type Relations = Vec<(String, usize, Vec<usize>)>;
+    pub(in crate::optimiser) type Relations = Vec<(String, usize, Vec<usize>)>;
 
     /// How [`random_case`] draws a relation's counts.
     #[derive(Debug, Clone, Copy)]
-    enum Counts {
+    pub(in crate::optimiser) enum Counts {
         /// Zero or a power of two up to 8. Every estimate is then a power
         /// of two (or zero) in a range `f64` sums exactly, so plans that tie
         /// mathematically tie in floating point too, and ties are common.
@@ -685,7 +687,7 @@ pub(in crate::optimiser) mod tests {
     /// head every variable used. Four, not more, so that most variables are
     /// carried by two atoms: the search orders only the join keys (#116), and
     /// a case with one join key would test nothing.
-    fn random_case(rng: &mut Lcg, counts: Counts) -> (String, Relations) {
+    pub(in crate::optimiser) fn random_case(rng: &mut Lcg, counts: Counts) -> (String, Relations) {
         let relations: Relations = (0..3)
             .map(|i| {
                 let arity = 1 + rng.below(3);
@@ -765,6 +767,16 @@ pub(in crate::optimiser) mod tests {
         })
     }
 
+    /// The statistics of `relations` for `q`: `stats_for` over the borrowed
+    /// slice it takes.
+    pub(in crate::optimiser) fn stats_of(q: &JoinQuery, relations: &Relations) -> CatalogStats {
+        let borrowed: Vec<(&str, usize, &[usize])> = relations
+            .iter()
+            .map(|(name, tuples, distinct)| (name.as_str(), *tuples, distinct.as_slice()))
+            .collect();
+        stats_for(q, &borrowed)
+    }
+
     /// The search's plan for one random case and what brute force finds.
     struct Searched {
         plan: Vec<usize>,
@@ -776,11 +788,7 @@ pub(in crate::optimiser) mod tests {
 
     /// Plans `q` and enumerates every order of its variables.
     fn search_and_enumerate(q: &JoinQuery, relations: &Relations) -> Searched {
-        let relations: Vec<(&str, usize, &[usize])> = relations
-            .iter()
-            .map(|(name, tuples, distinct)| (name.as_str(), *tuples, distinct.as_slice()))
-            .collect();
-        let stats = stats_for(q, &relations);
+        let stats = stats_of(q, relations);
         let analysis = analyse(q);
         let model = CostModel::new(
             q,

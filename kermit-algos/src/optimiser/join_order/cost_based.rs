@@ -224,11 +224,14 @@ mod tests {
     use {
         super::*,
         crate::{
-            optimiser::{cost_based::tests::stats_for, LexicographicOptimiser, QueryOptimiser},
+            optimiser::{
+                cost_based::tests::{random_case, stats_for, stats_of, Counts, Lcg},
+                estimate::containment_divisor,
+                LexicographicOptimiser, QueryOptimiser,
+            },
             probe_plan::probe_plan,
         },
     };
-
     /// `a` and `b` agree to a relative 1e-9 (est goes through `ln` and `exp`).
     fn close(a: f64, b: f64) -> bool { (a - b).abs() <= 1e-9 * a.abs().max(b.abs()) }
 
@@ -429,5 +432,88 @@ mod tests {
         // `r` follows `u` across a product, so it is probed whole; `s` joins
         // on A.
         assert_eq!(probe_plan(&q, &plan, &order).key_lens, [0, 0, 1]);
+    }
+
+    /// The seeds each random-query test plans.
+    const JOIN_ORDER_SEEDS: u64 = 300;
+
+    /// est(S) in the product form: the tuple counts' product over
+    /// [`containment_divisor`], as the variable search's `CostModel::estimate`
+    /// forms it, with no log. Valid only where the product does not overflow.
+    fn product_estimate(q: &JoinQuery, stats: &CatalogStats, joined: u64) -> f64 {
+        let analysis = analyse(q);
+        let mut numerator = 1.0;
+        let mut distinct_of: Vec<Vec<f64>> = vec![Vec::new(); analysis.num_vars];
+        let mut met: Vec<usize> = Vec::new();
+        for (a, atom) in q
+            .body
+            .iter()
+            .enumerate()
+            .filter(|&(a, _)| contains(joined, a))
+        {
+            let atom_stats = AtomStats::of(&atom.name, atom.terms.len(), stats);
+            numerator *= atom_stats.tuples;
+            for (column, &v) in analysis.predicate_variables[a].iter().enumerate() {
+                if distinct_of[v].is_empty() {
+                    met.push(v);
+                }
+                distinct_of[v].push(atom_stats.distinct[column]);
+            }
+        }
+        numerator / containment_divisor(&mut distinct_of, &met)
+    }
+
+    /// The log form is the product form: for every non-empty set of atoms of
+    /// 300 random queries whose counts span orders of magnitude (small enough
+    /// that the product does not overflow), est(S) agrees with the tuple
+    /// counts' product over `containment_divisor` to a relative 1e-9.
+    #[test]
+    fn the_log_estimate_matches_the_product() {
+        for seed in 0..JOIN_ORDER_SEEDS {
+            let (text, relations) = random_case(&mut Lcg(seed), Counts::Wide);
+            let q: JoinQuery = text.parse().unwrap();
+            let stats = stats_of(&q, &relations);
+            let model = JoinModel::new(&q, &stats);
+            for joined in 1..(1u64 << q.body.len()) {
+                let log = model.estimate(joined);
+                let product = product_estimate(&q, &stats, joined);
+                assert!(
+                    close(log, product),
+                    "seed {seed}: {text}: est({joined:#b}) = {log}, the product form {product}"
+                );
+            }
+        }
+    }
+
+    /// A 45-atom chain of 10⁷-row atoms, each column with 10⁷ distinct values:
+    /// the product of the tuple counts alone is 10³¹⁵, past `f64`'s 10³⁰⁸, so
+    /// a product-form estimate is infinite for every long prefix and every
+    /// such prefix costs the same. In log space every interval of the chain
+    /// (the sets the search reaches) estimates 10⁷, and the search returns a
+    /// permutation.
+    #[test]
+    fn a_long_chain_does_not_overflow() {
+        let body: Vec<String> = (0..45).map(|i| format!("r(V{i}, V{})", i + 1)).collect();
+        let q: JoinQuery = format!("Q(V0) :- {}.", body.join(", ")).parse().unwrap();
+        let stats = stats_for(&q, &[("r", 10_000_000, &[10_000_000, 10_000_000])]);
+        assert!(
+            (0..45).map(|_| 1e7_f64).product::<f64>().is_infinite(),
+            "the product form would overflow"
+        );
+        let model = JoinModel::new(&q, &stats);
+        for first in 0..45 {
+            for last in first..45 {
+                let atoms: Vec<usize> = (first..=last).collect();
+                let est = model.estimate(mask(&atoms));
+                assert!(
+                    est.is_finite() && close(est, 1e7),
+                    "est({first}..={last}) = {est}, want 1e7"
+                );
+            }
+        }
+        let order = CostBasedJoinOrder::default()
+            .search(&q, &plan_of(&q), &stats)
+            .expect("a 45-atom chain reaches 1,035 sets");
+        assert_eq!(order.validate(&q), Ok(()));
     }
 }
