@@ -220,9 +220,9 @@ fn the_flag_overrides_the_optimisers_default() {
 /// The spec's `q2` shape over generated relations (the worked example's
 /// sizes of `docs/optimisers/cost-based-join-order.md`: 100 persons, 10,000
 /// comments each with one creator, 2,000 of them replying to one of 500
-/// posts, 1,000 posts each with one creator), written into `dir`. The derived
-/// order starts at `person_knows_person` and the cost-based one at
-/// `post_hascreator_person`, whatever the variable order.
+/// posts, 1,000 posts each with one creator), written into `dir`. Under the
+/// lexicographic and cost-based variable orders, the derived order starts at
+/// `person_knows_person` and the cost-based one at `post_hascreator_person`.
 fn q2_fixture(dir: &TempDir) -> (Vec<PathBuf>, PathBuf) {
     let write = |name: &str, header: &str, rows: Vec<(usize, usize)>| -> PathBuf {
         let path = dir.path().join(format!("{name}.csv"));
