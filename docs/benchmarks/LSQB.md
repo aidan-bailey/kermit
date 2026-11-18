@@ -448,7 +448,7 @@ on the vendored example or on bytes a test serves itself on loopback.
   variable by body position. With the plan P2, Po, Cm, P1 it binds `Cm` through
   `comment_hascreator_person` (by person) rather than `comment_replyof_post` (by post),
   forming posts times comments per `knows` edge before the reply filter. SF 1 took 68
-  minutes, against 58 s under `lexicographic`. The `JoinOrderOptimiser` seam and `--join-order cost-based` (`docs/optimisers/cost-based-join-order.md`) are this finding's fix; the rest of this entry is the history that motivated it.
+  minutes, against 58 s under `lexicographic`. The `JoinOrderOptimiser` seam and `--join-order cost-based` (`docs/optimisers/cost-based-join-order.md`) are this finding's fix. With them, SF 1 `q2` takes 0.32 s (that page's Measurements). The rest of this entry is the history that motivated it.
 - **Hypothesis H3 cannot rest on LSQB.** ColumnTrie's descent locality as tries deepen
   needs deep tries, and every relation here is binary, so every trie has two levels.
 - **SF 1000.** Its largest relation (about 4 billion rows) is near kermit's

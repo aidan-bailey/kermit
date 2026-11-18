@@ -40,7 +40,7 @@ JOB and LSQB are committed as `generator:` blocks without query text, which is w
 
 ## Complexity
 
-O(states × (n + n·a)) for n atoms of arity at most a, with states ≤ `state_budget`; it runs once per query in `prepare`, outside every timer, and only under `TrieLevels::ProbeKeys`. Planning time for JOB template 29 is recorded under Measurements once the acceptance probes run.
+O(states × (n + n·a)) for n atoms of arity at most a, with states ≤ `state_budget`; it runs once per query in `prepare`, outside every timer, and only under `TrieLevels::ProbeKeys`. On JOB template 29, which holds the largest search of any committed query (17 atoms, 13,248 reached sets at most), it takes about 12 ms per query (see Measurements).
 
 ## Worked micro-example
 
@@ -86,7 +86,26 @@ Bench-report axis `join_order: "cost-based"` (or `"derived"`), on hash-index row
 
 ## Measurements
 
-The acceptance probes of spec § Measurement and acceptance (`bench probe lsqb-sf1 -i hash-index -a binary-hash-join --optimiser cost-based`, its `--join-order derived` twin, and `bench probe` on the JOB templates from an existing cache, planning time for template 29) run after the implementation plan. No measurement is recorded yet. The probes fill this section.
+The acceptance probes of spec § Measurement and acceptance, run 2026-11-18 on the development host. The binary is a release build at `7abe8695` (jemalloc), and every number below is a single cold `bench probe` run of the hash-index cell. Scripts, logs and reports are kept outside the repo, in `kermit-bench-runs/join-order-accept-2026-11-18/`.
+
+**LSQB.** Every count matches LSQB's published one. Times are `iteration`, the join alone.
+
+| Scale | Query | Optimiser | Join order | Iteration | Driver, then the atoms in order |
+|---|---|---|---|---:|---|
+| SF 1 | `q2` | `cost-based` | `cost-based` | 0.32 s | `post_hascreator_person`, `comment_replyof_post`, `comment_hascreator_person`, `person_knows_person` |
+| SF 1 | `q2` | `lexicographic` | `derived` | 57.3 s | `person_knows_person`, `comment_hascreator_person`, `comment_replyof_post`, `post_hascreator_person` |
+| SF 0.1 | `q2` | `cost-based` | `cost-based` | 0.0096 s | `comment_replyof_post`, `post_hascreator_person`, `comment_hascreator_person`, `person_knows_person` |
+| SF 0.1 | `q2` | `cost-based` | `derived` | 48.3 s | `person_knows_person`, `post_hascreator_person`, `comment_hascreator_person`, `comment_replyof_post` |
+
+- **SF 1.** At SF 1 `q2` takes 0.32 s, about 180 times faster than `lexicographic`'s 57.3 s. Under the derived order it took 68 minutes, a figure recorded in `docs/benchmarks/LSQB.md` at `d8e9d9d2` and not rerun here.
+- **SF 0.1, the ablation.** The ablation in one flag, `--join-order derived`, ran at SF 0.1 instead of SF 1 to keep it cheap. There the derived order is about 5,000 times slower on `q2`.
+- **The other queries.**
+  - SF 1 under `cost-based`: `q1` 32.6 s (222 M answers), `q3` 0.84 s, `q4` 0.27 s.
+  - SF 0.1, derived against searched: `q3` 0.169 s against 0.022 s, and `q4` 0.031 s against 0.015 s. `q1` gets the same order from both, at 0.79 s against 0.83 s.
+
+**JOB.** All 33 templates ran on the hash-index cell under `cost-based`, read from existing caches with nothing regenerated. All 113 queries verify against their `expected`. The slowest join is `8c` at 0.55 s, the median 2.2 ms, and the joins total 3.6 s against 57 s of builds. Peak RSS is 3.0 GB (`job-8`). The derived order was not probed on JOB.
+
+**Planning time.** `prepare` was timed by a throwaway test calling `kermit::db::prepare` on template 29's cached relations (not committed): the median of 51 runs per query, with the variable optimiser `cost-based` in both arms. With `CostBasedJoinOrder` it takes 12.9 to 13.0 ms per query, and with `DerivedJoinOrder` 0.81 to 0.83 ms. The search therefore costs about 12 ms per query, for at most 13,248 reached sets. It is untimed in every report.
 
 ## See also
 
