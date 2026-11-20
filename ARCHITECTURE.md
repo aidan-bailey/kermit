@@ -274,6 +274,19 @@ next:      Vec<RowId>  // per row, the next row of its bucket's chain
 
 See `docs/data-structures/hash-index.md` for the invariants, the complexity of `from_view`, `probe` and `scan`, and a worked example.
 
+#### Optimization traits and Layout policies
+
+Each optimisation axis (`docs/specs/optimization-standard.md`) has its trait or type in `kermit-ds`:
+
+- **`ConfigurableRelation`** (`kermit-ds/src/relation.rs`): `Relation` plus a runtime Config value (`with_config`, `from_view_with_config` with `from_tuples_with_config` provided over it, `config()`). Only `HashTrie<H, P, E, L>` implements it; its Config values are the load-factor cap, the root capacity and the child capacity. `Configured<R, P>` (`kermit-ds/src/configured.rs`) lifts a config value to a type, so the macro test suites can name it (`kermit_ds::define_config_provider!`).
+- **`BuildModeRelation`**: `Relation` plus a runtime BuildMode value (`from_view_with_build_mode`, with `from_tuples_with_build_mode` provided). `ColumnTrie` (`ColumnTrieBuildMode`: `bulk`, `incremental`, the sort-then-insert build), `TreeTrie` (`TreeTrieBuildMode`: `serial`, `parallel:N`, the morsel-driven build on N threads) and `HashTrie` (`HashTrieBuildMode`: `bulk`, Algorithm 2; `incremental`, one `insert_at` per tuple; `radix:<bits>`, the rows copied into partition order on the first attribute's hash on one thread, each partition grouped into a scratch root with children built by Algorithm 2, merged in first-appearance order by a k-way merge on each row's input position; `parallel:N`, the same steps on N threads; `presized:N`, the rows copied into partition order by home-bucket run, a presized root filled by regions, a deferred tail pushed in input order, then children built run by run) implement it. `BuiltWith<R, P>` (`kermit-ds/src/built_with.rs`) lifts a mode to a type (`kermit_ds::define_build_mode_provider!`).
+- **`ConfiguredBuildModeRelation`**: both constructors at once (`from_view_with_config_and_build_mode`), so `BuiltWith<Configured<R, C>, M>` stacks (HashTrie only).
+- **`SeekStrategy`** (`kermit-ds/src/seek.rs`): the sorted tries' seek Layout, `partition_point(remaining, below)`: `LinearSeek`, `BinarySeek`, `GallopingSeek` (the default); axis `ds_layout_seek`. See `docs/data-structures/seek-strategies.md`.
+- **`PruningPolicy`**: HashTrie's singleton pruning, `NoPruning` (default) or `SingletonPruning`; axis `ds_layout_pruning`.
+- **`ExpansionPolicy`** (`kermit-ds/src/ds/hash_trie/expansion.rs`): `EagerExpansion` (default) or `LazyExpansion`, whose children below the root are built on the first `open` that reaches them (`HashTrie::resolve`); axis `ds_layout_expansion`.
+- **`LevelPolicy`** (`kermit-ds/src/ds/hash_trie/levels.rs`): `AllLevels` (default, a level per column) or `KeyLevels` (the header's `levels()`: each index's columns up to its last join key); axis `ds_layout_levels`. `HashTrieIterable::levels()` reports the count.
+- **`HeapSize`** (`heap_size_bytes()`, heap bytes only) backs the `space` metric, and **`Cardinality`** (`tuple_count()`) the stored-tuple count (`HashTrie`: the multiset size).
+
 ### Query Representation (`kermit-parser`)
 
 Queries follow Datalog syntax and are parsed into an AST:
@@ -532,7 +545,7 @@ Which phases an engine offers differs (DuckDB: `build`, `iteration`, `materializ
 
 ### Space measurement
 
-`kermit/src/measurement.rs` defines a custom Criterion `Measurement` (`SpaceMeasurement`) plus a `BytesFormatter` that picks a binary-prefixed unit (`B`/`KiB`/`MiB`/`GiB`). When `--metrics space` is requested, both `bench ds` and `bench run` route through `Criterion<SpaceMeasurement>` via `iter_custom`, producing `target/criterion/{group}/{dir}/...` JSON alongside the time metrics. The per-DS hook is the `HeapSize` trait (`heap_size_bytes()`); `add_space_bench` takes a slice of built relations and the closure sums their `heap_size_bytes()` once per iter (one relation for `bench ds`; a query's indexes together for `bench run`, one `space` function per query).
+`space` is exact, not a Criterion function. Every runner's describe step (`Described::new` in `kermit/src/bench/measure.rs`) builds the measured subject once outside Criterion and reads each part's `heap_size_bytes()` (the `HeapSize` trait) before anything runs on it. `bench run`, `bench join` and `bench probe` record a query's `space`, the sum over its indexes, and `bench ds` its relation's, as an exact entry in the report's `values` list; a zero-byte index set records an exact `0`. (Before report v6, `space` went through a custom Criterion `Measurement`, since deleted.)
 
 ### JSON bench reports
 
@@ -562,7 +575,7 @@ All keys are `usize`. String values must be dictionary-encoded before use. This 
 
 ## Adding New Components
 
-These are summaries. `CLAUDE.md` holds the authoritative step-by-step recipes, including exact file paths and the rules on scope discipline.
+These are summaries. The authoritative step-by-step recipes, with exact file paths, are the guides in [`docs/claude/`](docs/claude/INDEX.md), and the rules on scope discipline are Priorities item 6 of `CLAUDE.md`.
 
 ### New Data Structure
 
@@ -611,3 +624,41 @@ These are summaries. `CLAUDE.md` holds the authoritative step-by-step recipes, i
    - For a generator-driven benchmark, declare `generator: { kind: watdiv | watdiv-basic | lubm | snap | h2o | job | lsqb | rmat, ... }` instead.
 2. Run `kermit bench list` to verify discovery and validate the YAML.
 3. For static benchmarks, `kermit bench fetch <name>` downloads the relation parquets. For generator-driven benchmarks, `kermit bench run <name>` materialises them on first invocation.
+
+## Reference documents
+
+### Benchmarks
+
+- `docs/benchmarks/LUBM.md` — LUBM usage, the 14 queries with reference cardinalities, entailment rule set, scale ceiling.
+- `docs/benchmarks/WATDIV.md` — WatDiv usage, stress-template parameters, vendoring rules, non-determinism discipline.
+- `docs/benchmarks/SNAP.md` — SNAP community graphs (`kind: snap`): the three pinned graphs, symmetrisation and cleaning, the four queries' walk semantics and verified counts, the `edge(A, D)` rewrite, costs.
+- `docs/benchmarks/H2O.md` — H2O db-benchmark joins (`kind: h2o`): the six relations and three queries (q1, q2, q5), the deviations from upstream's generator, the `order` axis, the 10000000 floor, memory costs.
+- `docs/benchmarks/JOB.md` — the Join Order Benchmark (`kind: job`): the SQL-to-Datalog translation rules (variables, relations, carried ids), the shared IMDb raw cache and its pins, DuckDB's settings, disk and time, the per-template memory table.
+- `docs/benchmarks/LSQB.md` — the Large-Scale Subgraph Query Benchmark (`kind: lsqb`): the 17 relations and their mapping from LDBC's merged-fk tables, queries q1–q4 with LSQB's published counts as `expected`, the pinned archives and the vendored `example`, the scale ladder and its memory, the two planner findings and what is left out (Q5–Q9, SF 1000).
+- `docs/benchmarks/RMAT.md` — R-MAT synthetic graphs (`kind: rmat`): the quadrant model and its integer thresholds, the exactly-m-distinct-edges redraw and why batching is unobservable, the vertex permutation, the `order` axis, the size table from in-cache to DRAM, costs, the measurement ladder (scales 10–22), the committed nine-YAML grid and how the sweep times it, and the NetworKit validation (indistinguishable degree distributions).
+- `kermit-rdf/src/lubm/README.md` — module-internal contributor doc for the LUBM pipeline.
+
+### Components
+
+Per Priorities item 3 of `CLAUDE.md`, every algorithm, index structure, optimiser and engine has a dedicated doc.
+
+- `docs/algorithms/leapfrog-triejoin.md` — multi-way worst-case-optimal join (CLI-exposed).
+- `docs/algorithms/leapfrog-join.md` — k-way sorted intersection used internally by `LeapfrogTriejoin`.
+- `docs/algorithms/hash-triejoin.md` — hash-trie-based multi-way join (`-a hash-triejoin`).
+- `docs/algorithms/binary-hash-join.md` — the left-deep pipelined binary hash join, the baseline for what worst-case optimal joins buy (`-a binary-hash-join`).
+- `docs/data-structures/tree-trie.md` — pointer-based trie (`-i tree-trie`).
+- `docs/data-structures/column-trie.md` — column-oriented trie (`-i column-trie`).
+- `docs/data-structures/hash-trie.md` — hash-based trie (`-i hash-trie`).
+- `docs/data-structures/hash-index.md` — chained hash index keyed on its leading columns (`-i hash-index`).
+- `docs/data-structures/seek-strategies.md` — the seek Layout both sorted tries share (`--ds-layout-seek`).
+- `docs/data-structures/parallel-build.md` — the morsel-driven parallel build (`--ds-build tree-trie=parallel:N`, `hash-trie=parallel:N`, `hash-trie=presized:N`; `TreeTrie`, `HashTrie`).
+- `docs/algorithms/TEMPLATE.md`, `docs/data-structures/TEMPLATE.md` — skeletons for new component docs.
+- `docs/optimisers/lexicographic.md` — default variable-ordering policy (`--optimiser lexicographic`).
+- `docs/optimisers/cardinality.md` — smallest-relation-first policy (`--optimiser cardinality`).
+- `docs/optimisers/cost-based.md` — cost-based DP over bound-variable sets (`--optimiser cost-based`).
+- `docs/optimisers/derived-join-order.md` — the binary hash join's derived join order (`--join-order derived`).
+- `docs/optimisers/cost-based-join-order.md` — Selinger's left-deep dynamic programme over estimated intermediate sizes (`--join-order cost-based`).
+- `docs/optimisers/TEMPLATE.md` — skeleton for new optimiser docs.
+- `docs/engines/duckdb.md` — DuckDB in process (`--engine duckdb`, feature `engine-duckdb`): phase mapping, fairness caveats, version pin.
+- `docs/engines/nemo.md` — Nemo in process (`--engine nemo`, feature `engine-nemo`): phase mapping, fairness caveats, version pin.
+- `docs/engines/TEMPLATE.md` — skeleton for new engine docs.

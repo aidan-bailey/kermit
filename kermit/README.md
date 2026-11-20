@@ -51,7 +51,13 @@ On Linux the benchmark cache lives at `~/.cache/kermit/benchmarks/`.
 
 Full help: `kermit --help`, or `kermit bench <subcommand> --help`. Deeper recipes live in [`../USAGE.md`](../USAGE.md).
 
+## Generated-benchmark kinds
+
+`src/kinds/` is the kind layer of the generated benchmarks (spec `docs/specs/2026-11-10-generated-benchmark-recipe-design.md`). The `BenchmarkKind` trait (`KIND`, `Spec`, `Tools`, `Ready`, `bench_name`, `preflight`, `generate`) has one impl per kind (`H2o`, `Snap`, `Job`, `Lsqb`, `Rmat`, `Lubm`, `Watdiv`, `WatdivBasic`, one file each, `watdiv.rs` holding both WatDiv ones). Two generic drivers run it: `bench::gen::gen::<K>` for `bench gen` and `materialize::regenerate::<K>` for `bench run`'s regeneration. Tool lookup is a type per kind (`NoTools`, `WatdivTools`, `LubmTools`, `LsqbTools`: a flag with an environment fallback). Each kind's spec struct (`WatdivSpec`, `WatdivBasicSpec`, `LubmSpec`, `SnapSpec`, `H2oSpec`, `JobSpec`, `LsqbSpec`, `RmatSpec`, wrapped by `GeneratorSpec` in `kermit-bench`) is both its YAML block and its `bench gen` flag set.
+
 ## Adding an index structure or algorithm
 
-- **New data structure** — add the type in [`kermit-ds`](../kermit-ds), extend `IndexStructure`, and wire up `run_ds_bench` / `run_benchmark` in [`src/main.rs`](src/main.rs).
+The full recipes are [`docs/claude/add-index-structure.md`](../docs/claude/add-index-structure.md) and [`docs/claude/add-join-algorithm.md`](../docs/claude/add-join-algorithm.md). In outline:
+
+- **New data structure** — add the type in [`kermit-ds`](../kermit-ds), extend `IndexStructure`, and add its cell to `Execution::for_pair` in `src/execution.rs` and its arms in `dispatch_run_bench` / `dispatch_ds_bench` (`src/bench/{run,ds}.rs`).
 - **New join algorithm** — add the type in [`kermit-algos`](../kermit-algos), extend `JoinAlgorithm`, and add its cell to `Execution::for_pair` in `src/execution.rs` (the compiler then flags every dispatch `match` to extend).
