@@ -145,6 +145,6 @@ changes these documents, in the same change as its code:
    with every row filled in. Adding new dimensions (rows) requires filling
    them in for *every* existing benchmark in the same change.
 4. Add the kind's field table to `benchmarks/README.md`.
-5. In `CLAUDE.md`, add a `bench gen <kind>` line to Build Commands, an entry to
-   Benchmark Reference Docs, and the kind to the kind lists (the
-   `kermit-generate` architecture entry, the declarative-generator gotcha).
+5. Add a `bench gen <kind>` line to `docs/claude/bench-commands.md`, an entry to
+   the benchmark list under "Reference documents" in `ARCHITECTURE.md`, and,
+   for a `kermit-generate` kind, its row in `kermit-generate/README.md`.

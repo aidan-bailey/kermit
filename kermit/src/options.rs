@@ -534,7 +534,7 @@ pub(crate) fn seek_of<S: SeekStrategy>() -> SeekChoice {
 /// monomorphises over a Layout-parameterised structure (`HashTrie<H, P, E>`,
 /// `TreeTrie<S>`, `ColumnTrie<S>`). Each field is named `<axis>` and surfaces
 /// as the long flag `--ds-layout-<axis>` so the prefix matches the bench-report
-/// axis namespace described in CLAUDE.md → "JSON bench reports".
+/// axis namespace described in `docs/specs/bench-report-schema.md`.
 ///
 /// Every field is an `Option<…>` rather than a clap-defaulted value so we
 /// can distinguish "not provided" from "explicitly defaulted". The

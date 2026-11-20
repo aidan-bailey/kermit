@@ -337,7 +337,7 @@ only).
 - **The pins are not in the spec hash.** `spec_hash` covers only `template`, so a change to
   `pins.rs` (the dump's digest, the query commit or a query file's digest) changes the output
   under a fixed spec, and a `job-N` cache generated before it would still pass as a hit. Such a
-  change therefore follows the generator-cache rule in `CLAUDE.md`: bump `META_SCHEMA_VERSION`
+  change therefore follows the generator-cache rule in `kermit-generate/CLAUDE.md`: bump `META_SCHEMA_VERSION`
   (`kermit-rdf/src/generator.rs`) and add a `job` floor to `OUTDATED_BEFORE`, so that old caches
   show as `stale`; users are never relied on to pass `--force`.
 

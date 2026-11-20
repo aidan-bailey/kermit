@@ -75,7 +75,9 @@ of `kind.md`.
   index and the cross-benchmark comparison matrix.
 - `docs/benchmarks/`: one doc per benchmark family; read the one for the kind
   at hand.
-- `CLAUDE.md`, Gotchas: query validation, the placeholder rewrite, access
-  extraction, index planning and declarative generator YAMLs, which every
-  benchmark is subject to.
+- `kermit/CLAUDE.md` ("Entry points and validation", "Generated benchmarks")
+  and `kermit-algos/CLAUDE.md` ("Steps around planning"): query validation,
+  the placeholder rewrite, access extraction, index planning and declarative
+  generator YAMLs, which every benchmark is subject to; `kermit-rdf/CLAUDE.md`
+  and `kermit-generate/CLAUDE.md` for the generator cache rules.
 - `examples.md`: three kinds that went through the recipe, by decision.

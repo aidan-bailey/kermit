@@ -50,7 +50,7 @@ See [`ARCHITECTURE.md`](../ARCHITECTURE.md) for the overall query-evaluation flo
 
 ## Extending
 
-[`CLAUDE.md`](../CLAUDE.md) holds the authoritative checklists ("Adding a new join algorithm", "Adding a new query optimiser"). In outline, a new algorithm is:
+[`docs/claude/add-join-algorithm.md`](../docs/claude/add-join-algorithm.md) and [`docs/claude/add-query-optimiser.md`](../docs/claude/add-query-optimiser.md) hold the authoritative checklists, and [`CLAUDE.md`](CLAUDE.md) this crate's rules. In outline, a new algorithm is:
 
 1. `src/<family>/<name>.rs`, implementing [`JoinAlgo<DS>`](src/join_algo.rs) with `DS` narrowed to the family you traverse. An algorithm in a *new* family also needs that family's `mod.rs` documenting the family contract.
 2. Register it in the family's `mod.rs`, re-export it from `src/lib.rs`, and add a `JoinAlgorithm` variant there.

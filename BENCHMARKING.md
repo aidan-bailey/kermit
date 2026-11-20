@@ -245,7 +245,7 @@ the mean.
 - **Don't move two variables at once.** Because benchmarks compare structures
   against each other, silently changing a sibling structure or algorithm
   mid-study invalidates prior measurements (Priority 6 in
-  [`CLAUDE.md`](CLAUDE.md)). Re-run the whole comparison set when the platform
+  [`CLAUDE.md`](CLAUDE.md#priorities)). Re-run the whole comparison set when the platform
   changes under it.
 
 ## Which comparison answers which question

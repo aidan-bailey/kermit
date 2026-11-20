@@ -35,8 +35,9 @@ the query. The rules:
 - Reading a symmetric relation reversed (`edge(D, A)` beside `edge(A, D)`)
   builds a second index of it; write the atoms the same way round.
 
-CLAUDE.md's Gotchas give the detail: "Query validation and fallible entry
-points", "Placeholder rewrite", "Access extraction" and "Index planning".
+The rules give the detail: "Entry points and validation" in
+`kermit/CLAUDE.md`, and "Steps around planning" (the placeholder rewrite,
+access extraction and index planning) in `kermit-algos/CLAUDE.md`.
 
 ## 3. `expected`
 

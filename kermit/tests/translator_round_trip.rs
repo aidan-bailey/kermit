@@ -2,7 +2,7 @@
 //! join's validation (issues #75, #78).
 //!
 //! `kermit-rdf` emits rules as text and must not depend on `kermit-parser`
-//! (see CLAUDE.md), so a rule it cannot express only failed at `bench run`
+//! (see kermit-rdf/CLAUDE.md), so a rule it cannot express only failed at `bench run`
 //! time — `?_x` became `_X`, which the parser rejects. This crate depends on
 //! both, so it closes the loop: translate, parse, validate.
 

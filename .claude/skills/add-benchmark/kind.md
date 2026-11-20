@@ -1,7 +1,7 @@
 # Path 3: a new generator kind
 
 This file is the recipe for a generated benchmark, the contract every kind
-follows (CLAUDE.md, Priorities item 4). Each kind has one spec struct in
+follows (`CLAUDE.md`, Priorities item 4). Each kind has one spec struct in
 `kermit-bench/src/definition.rs`, which is both its YAML block and its
 `bench gen` flag set, and one `kermit/src/kinds/mod.rs::BenchmarkKind` impl in
 `kermit/src/kinds/` that `bench gen` and `bench run`'s regeneration share
@@ -161,12 +161,13 @@ Follow the steps in order; the compiler or a test names a missed site.
 9. **Docs.** `docs/benchmarks/<NAME>.md` in the layout
    `docs/benchmarks/README.md` defines; its index entry and a comparison-matrix
    column with every row filled in `docs/benchmarks/README.md`; the kind's
-   field table in `benchmarks/README.md`; in `CLAUDE.md`, a `bench gen <kind>`
-   line in Build Commands, an entry in Benchmark Reference Docs, and the kind
-   lists (the `kermit-generate` architecture entry, the declarative-generator
-   gotcha); this file's kind list (at the top); in `ARCHITECTURE.md`, the
-   `kermit-generate` tree line and its two paragraphs, the generator-driven
-   kind list and the `bench gen` kind lists; in
+   field table in `benchmarks/README.md`; a `bench gen <kind>` line in
+   `docs/claude/bench-commands.md`; for a `kermit-generate` kind, its row in
+   `kermit-generate/README.md` and its name in the crate's line of the root
+   `CLAUDE.md`'s crate table; this file's kind list (at the top); in
+   `ARCHITECTURE.md`, the `kermit-generate` tree line and its two paragraphs,
+   the generator-driven kind list, the `bench gen` kind lists and an entry in
+   the benchmark list under "Reference documents"; in
    `docs/specs/benchmarking-architecture.md`, its `bench gen` kind lists; a
    "Generate … (`bench gen <kind>`)" section in `USAGE.md`; a line in
    `README.md`'s `bench gen` block; and `kermit-generate/src/generator.rs`'s
@@ -174,6 +175,6 @@ Follow the steps in order; the compiler or a test names a missed site.
    than count them ("each kind", not "the eight kinds"): a count changes with
    every kind and is where two kinds landing in parallel collide.
 
-Do **not** change other kinds' generators while adding one (CLAUDE.md,
+Do **not** change other kinds' generators while adding one (`CLAUDE.md`,
 Priorities item 6), except to move shared code out of them as step 2
 describes.

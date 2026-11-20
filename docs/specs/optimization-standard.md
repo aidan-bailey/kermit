@@ -912,7 +912,7 @@ This is semantically correct — pre-standard HashTrie runs were SipHash-only. S
 | BuildMode join test macro | [`kermit/tests/common/macros.rs`](../../kermit/tests/common/macros.rs) (search `for_build_mode`) |
 | Per-DS catalog | [`docs/data-structures/hash-trie.md`](../data-structures/hash-trie.md), [`tree-trie.md`](../data-structures/tree-trie.md) and [`column-trie.md`](../data-structures/column-trie.md) § Optimizations; [`seek-strategies.md`](../data-structures/seek-strategies.md) for the sorted tries' shared seek Layout |
 | Schema axis prefixes | [`docs/specs/bench-report-schema.md`](bench-report-schema.md) § Standard axis prefixes |
-| Contributor recipe | [`CLAUDE.md`](../../CLAUDE.md) § "Adding an optimization to a data structure or algorithm" |
+| Contributor recipe | [`docs/claude/add-optimization.md`](../claude/add-optimization.md) |
 
 ---
 

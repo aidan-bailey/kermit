@@ -70,8 +70,8 @@ const ALLOCATOR: &str = if cfg!(all(feature = "jemalloc", not(test))) {
 
 /// Default Criterion group name when `--name` is omitted on `bench run`.
 /// `bench run` treats `--name` as a *prefix* on the auto-generated
-/// `{benchmark}/{query}/{ds}/{algo}` identity (see CLAUDE.md "bench `--name`
-/// semantics").
+/// `{benchmark}/{query}/{ds}/{algo}` identity (see `kermit/CLAUDE.md`,
+/// "Reports and Criterion").
 const DEFAULT_RUN_GROUP: &str = "run";
 
 /// Default Criterion group *prefix* for `bench join`
