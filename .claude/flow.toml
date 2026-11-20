@@ -21,6 +21,7 @@ story = [
   "cargo clippy {packages} --all-targets -- -D warnings",              # pr.yml:36,44 (job clippy runs RUSTFLAGS=-Dwarnings); `-- -D warnings` denies the same warnings in the selected packages without changing RUSTFLAGS, which would rebuild everything the test gate shares
   "cargo test {packages}",                                             # pr.yml:29 (job test); doctests included
   "bash -c 'RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps {packages}'",  # pr.yml:63-64,71 (job doc); catches broken intra-doc links, which clippy does not (CLAUDE.md:366)
+  "bash scripts/check-claude-md.sh",                                   # pr.yml:94-100 (job claude-md; build.yml:62-68 on push): the CLAUDE.md budgets, links and docs/claude/INDEX.md
   "bash -c 'cd python/kermit-lab && uv run --locked --group test pytest -q'",  # pr.yml:87-90 (job python) without KERMIT_BIN, so test_contract.py skips (python/kermit-lab/tests/test_contract.py:23) and the final gate runs it; --locked fails rather than rewrite uv.lock; group from python/kermit-lab/pyproject.toml:17-18
 ]
 
@@ -32,6 +33,7 @@ final = [
   "bash -c 'RUSTFLAGS=-Dwarnings cargo clippy --all-targets'",                     # job clippy: pr.yml:31-44
   "cargo fmt --all -- --check",                                                    # job rustfmt: pr.yml:46-56; can pass here and fail in CI when the flake's nightly lags CI's (CLAUDE.md:325: nix flake update rust-overlay)
   "bash -c 'RUSTFLAGS=-Dwarnings RUSTDOCFLAGS=-Dwarnings cargo doc --workspace'",  # job doc: pr.yml:58-71
+  "bash scripts/check-claude-md.sh",                                               # job claude-md: pr.yml:94-100 (build.yml:62-68 on push); the CLAUDE.md budgets, links and docs/claude/INDEX.md
   "bash -c 'cargo build -p kermit && export KERMIT_BIN=\"$PWD/target/debug/kermit\" && cd python/kermit-lab && uv sync --locked --group test && uv run pytest'",  # job python: pr.yml:73-92, with the real-binary contract test
 ]
 
