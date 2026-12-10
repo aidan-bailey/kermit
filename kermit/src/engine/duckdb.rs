@@ -55,10 +55,6 @@ use {
     },
 };
 
-/// DuckDB's `memory_limit` on every connection. It sits under the sweeps' 14
-/// GiB cap, where DuckDB's own default is 80% of the host's RAM.
-const MEMORY_LIMIT: &str = "8GB";
-
 /// The DuckDB engine.
 pub struct DuckDb;
 
@@ -68,6 +64,11 @@ pub struct DuckDbSettings {
     /// DuckDB's `PRAGMA threads`. One thread gives the parallelism of kermit's
     /// joins and serial builds.
     pub threads: usize,
+    /// DuckDB's `memory_limit`, in bytes (`--engine-memory-limit`). Default:
+    /// [`DUCKDB_DEFAULT_MEMORY_LIMIT`](crate::engine::DUCKDB_DEFAULT_MEMORY_LIMIT),
+    /// 8 GB, under the sweep tiers' 14 GiB cap, where DuckDB's own default
+    /// is 80% of the host's RAM.
+    pub memory_limit: u64,
     /// The directory each connection makes its private spill directory in.
     /// Default: [`default_spill_parent`], on disk.
     pub spill_parent: PathBuf,
@@ -77,6 +78,7 @@ impl Default for DuckDbSettings {
     fn default() -> Self {
         DuckDbSettings {
             threads: 1,
+            memory_limit: crate::engine::DUCKDB_DEFAULT_MEMORY_LIMIT,
             spill_parent: default_spill_parent(),
         }
     }
@@ -385,6 +387,8 @@ impl Engine for DuckDb {
 
     fn threads(settings: &DuckDbSettings) -> usize { settings.threads }
 
+    fn memory_limit(settings: &DuckDbSettings) -> Option<u64> { Some(settings.memory_limit) }
+
     fn version(loaded: &DuckDbLoaded) -> String { loaded.version.clone() }
 
     fn supports(_prepared: &Prepared) -> Result<(), Unsupported> { Ok(()) }
@@ -401,11 +405,13 @@ impl Engine for DuckDb {
         let spill = SpillDirectory::create(&settings.spill_parent)?;
         let connection =
             Connection::open_in_memory().map_err(|e| failed("opening an in-memory database", e))?;
+        // The limit goes over in bytes, so that DuckDB holds exactly the
+        // figure the report records.
         connection
             .execute_batch(&format!(
-                "PRAGMA threads = {}; SET memory_limit = '{MEMORY_LIMIT}'; SET temp_directory = \
-                 {};",
+                "PRAGMA threads = {}; SET memory_limit = '{}B'; SET temp_directory = {};",
                 settings.threads,
+                settings.memory_limit,
                 string_literal(spill.text()?),
             ))
             .map_err(|e| failed("configuring the connection", e))?;
@@ -532,6 +538,7 @@ mod tests {
     fn settings(threads: usize) -> DuckDbSettings {
         DuckDbSettings {
             threads,
+            memory_limit: crate::engine::DUCKDB_DEFAULT_MEMORY_LIMIT,
             spill_parent: std::env::temp_dir(),
         }
     }
@@ -622,13 +629,15 @@ mod tests {
             &DuckDbSettings {
                 threads: 3,
                 spill_parent: parent.path().to_path_buf(),
+                ..DuckDbSettings::default()
             },
             &catalog,
             &prepared,
         )
         .expect("DuckDB loads");
         assert_eq!(setting(&loaded, "threads"), "3");
-        // 8GB is about 7.5 GiB, which DuckDB prints in binary units.
+        // The default, 8GB, is about 7.45 GiB, which DuckDB prints in binary
+        // units.
         let memory_limit = setting(&loaded, "memory_limit");
         assert!(
             memory_limit.starts_with("7.") && memory_limit.ends_with("GiB"),
@@ -651,6 +660,33 @@ mod tests {
         assert!(
             setting(&loaded, "temp_directory").contains(directory),
             "temp_directory does not name {directory}"
+        );
+    }
+
+    /// A given limit reaches the connection: 2 GiB, handed over in bytes,
+    /// reads back as 2.0 GiB, and the engine reports it for the report's axis.
+    #[test]
+    fn a_given_memory_limit_reaches_the_connection() {
+        let catalog = graph();
+        let prepared = prepared(&catalog, TRIANGLE);
+        let given = DuckDbSettings {
+            memory_limit: 2 * 1024u64.pow(3),
+            ..settings(1)
+        };
+        assert_eq!(DuckDb::memory_limit(&given), Some(2_147_483_648));
+        let loaded = DuckDb::load(&given, &catalog, &prepared).expect("DuckDB loads");
+        let memory_limit = setting(&loaded, "memory_limit");
+        assert!(
+            memory_limit.starts_with("2.0") && memory_limit.ends_with("GiB"),
+            "memory_limit is {memory_limit}"
+        );
+    }
+
+    #[test]
+    fn the_default_memory_limit_is_eight_gigabytes() {
+        assert_eq!(
+            DuckDbSettings::default().memory_limit,
+            crate::engine::DUCKDB_DEFAULT_MEMORY_LIMIT
         );
     }
 

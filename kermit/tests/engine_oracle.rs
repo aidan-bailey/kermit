@@ -120,6 +120,7 @@ mod duckdb_cells {
     fn settings(threads: usize) -> DuckDbSettings {
         DuckDbSettings {
             threads,
+            memory_limit: kermit::engine::DUCKDB_DEFAULT_MEMORY_LIMIT,
             spill_parent: std::env::temp_dir(),
         }
     }

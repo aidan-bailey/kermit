@@ -79,9 +79,13 @@ CREATE TEMP TABLE "idx_0_5" AS SELECT "rel_r"."c1" AS "c0", "rel_r"."c0" AS "c1"
   `ColumnTrie` and Nemo.
 - **One thread by default** (`PRAGMA threads = 1`), the same parallelism as kermit's joins and
   serial builds. `--engine-threads N` raises it; reports carry `engine_threads`.
-- **Memory.** Every connection sets `memory_limit = '8GB'`, under the sweep's 14 GiB cap (DuckDB's
-  default is 80% of RAM), and spills past it into a private directory on disk (see Settings and
-  limits), never the system's temporary directory, which on the sweep host is a tmpfs.
+- **Memory.** Every connection sets `memory_limit`, by default `8GB` (8,000,000,000 bytes, about
+  7.45 GiB), under the sweep tiers' 14 GiB cap (DuckDB's own default is 80% of RAM);
+  `--engine-memory-limit SIZE` raises it, and DuckDB's rows record it as `engine_memory_limit`, in
+  bytes. Past it DuckDB spills into a private directory on disk (see Settings and limits), never
+  the system's temporary directory, which on the sweep host is a tmpfs. A DuckDB number at a scale
+  that spills is not comparable with one that does not: raise the limit for such scales, and give
+  runs that differ only in the limit their own `--name` (the cell label stays `duckdb-t1`).
 - **Probes are single cold runs.** A probe's `build`, `iteration` and `materialize` are one run
   each: compare them with other single runs, never with a Criterion estimate.
 
@@ -113,10 +117,15 @@ To move the pin:
 
 ## Settings and limits
 
-- `DuckDbSettings { threads, spill_parent }`. `threads` is `--engine-threads N`, default 1, range
-  `1..=available_parallelism()`; outside it the error reads
+- `DuckDbSettings { threads, memory_limit, spill_parent }`. `threads` is `--engine-threads N`,
+  default 1, range `1..=available_parallelism()`; outside it the error reads
   `--engine-threads must be between 1 and {available_parallelism}`.
-- `memory_limit = '8GB'`, and a private spill directory `kermit-duckdb-<pid>-<n>` under
+- `memory_limit` is `--engine-memory-limit SIZE` in bytes, default `DUCKDB_DEFAULT_MEMORY_LIMIT`
+  (8,000,000,000). `SIZE` is a whole number and a unit: `B`, `KB`, `MB`, `GB`, `TB` (powers of
+  1000, DuckDB's meaning) or `KiB`, `MiB`, `GiB`, `TiB` (powers of 1024), between 1 MiB and 1 TiB,
+  parsed before anything loads. The connection sets `memory_limit = '<bytes>B'`, so DuckDB reads
+  exactly the bytes kermit parsed and records.
+- A private spill directory `kermit-duckdb-<pid>-<n>` under
   `spill_parent`, removed when the connection drops. DuckDB deletes every spill file in its
   directory on exit, so two connections sharing one would corrupt each other's spills; the JOB
   generator guards against the same hazard.
@@ -132,7 +141,8 @@ To move the pin:
   live directory, one still being made (no lock file yet) and one of another name are never
   touched, and a name already taken is skipped, not deleted.
 - `--engine-threads` applies to `--engine duckdb` only (the one engine whose capabilities are
-  `threaded`): given with no DuckDB engine selected it is a usage error.
+  `threaded`), and `--engine-memory-limit` likewise (the one that is `memory_limited`): either,
+  given with no DuckDB engine selected, is a usage error.
 - An engine cell's preflight (untimed, inside `Cell::subject`, before the describe step) names the
   benchmark, the query and the engine in its error. `bench join --engine` runs the 64-byte Criterion group-name clash check
   over its kermit and engine cells, as `bench run` does.

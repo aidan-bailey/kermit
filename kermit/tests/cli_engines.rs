@@ -98,6 +98,69 @@ fn engine_threads_outside_its_range_is_a_usage_error() {
     }
 }
 
+/// A memory limit is parsed before anything loads: a value out of range or in
+/// no unit kermit reads is a usage error, with no report.
+#[test]
+fn engine_memory_limit_outside_its_range_is_a_usage_error() {
+    let tmp = TempDir::new().unwrap();
+    for (limit, expected) in [
+        (
+            "1048575B",
+            "--engine-memory-limit must be between 1 MiB and 1 TiB",
+        ),
+        ("320gb", "B, KB, MB, GB, TB, KiB, MiB, GiB, TiB"),
+    ] {
+        let (output, reports) = bench(&tmp, None, &[
+            "probe",
+            "triangle",
+            "--engine",
+            "duckdb",
+            "--engine-memory-limit",
+            limit,
+        ]);
+        assert!(!output.status.success(), "{limit}");
+        let stderr = stderr(&output);
+        assert!(stderr.contains(expected), "{limit}: {stderr}");
+        assert!(reports.is_empty());
+    }
+}
+
+/// The memory limit reaches DuckDB only: without a DuckDB engine it is
+/// refused, as `--engine-threads` is.
+#[test]
+fn engine_memory_limit_without_a_duckdb_engine_is_a_usage_error() {
+    let tmp = TempDir::new().unwrap();
+    for args in [
+        &[
+            "probe",
+            "triangle",
+            "--engine",
+            "nemo",
+            "--engine-memory-limit",
+            "2GB",
+        ][..],
+        &[
+            "run",
+            "triangle",
+            "-i",
+            "tree-trie",
+            "-a",
+            "leapfrog-triejoin",
+            "--engine-memory-limit",
+            "2GB",
+        ][..],
+    ] {
+        let (output, reports) = bench(&tmp, None, args);
+        assert!(!output.status.success(), "{args:?}");
+        let stderr = stderr(&output);
+        assert!(
+            stderr.contains("--engine-memory-limit applies to --engine duckdb only"),
+            "{args:?}: {stderr}"
+        );
+        assert!(reports.is_empty());
+    }
+}
+
 /// The flag reaches DuckDB only: without a DuckDB engine it is refused (before
 /// its range is checked, so `0` is no range error), as #86 refuses a flag with
 /// no cell to reach.
@@ -259,6 +322,11 @@ mod with_both_engines {
             assert!(engine["axes"]["engine_version"].is_string(), "{engine}");
         }
         assert_eq!(duckdb["axes"]["engine_threads"], 1);
+        assert_eq!(duckdb["axes"]["engine_memory_limit"], 8_000_000_000u64);
+        assert!(nemo["axes"].get("engine_memory_limit").is_none());
+        for kermit in by_system(&reports, "kermit") {
+            assert!(kermit["axes"].get("engine_memory_limit").is_none());
+        }
         assert!(duckdb["axes"]["engine_version"]
             .as_str()
             .unwrap()
@@ -415,6 +483,44 @@ mod with_both_engines {
 
     /// `bench join` takes `-i` / `-a` as before and adds the engines beside
     /// them.
+    /// A given limit reaches the DuckDB row in bytes, and the cell's label
+    /// stays `duckdb-t1`.
+    #[test]
+    fn bench_join_carries_a_given_memory_limit() {
+        let tmp = TempDir::new().unwrap();
+        let query = tmp.path().join("triangle.dl");
+        fs::write(&query, "T(X, Y, Z) :- edge(X, Y), edge(Y, Z), edge(X, Z).").unwrap();
+        let edge =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../benchmarks/data/triangle/edge.csv");
+        let (output, reports) = bench(&tmp, None, &[
+            "join",
+            "-r",
+            edge.to_str().unwrap(),
+            "-q",
+            query.to_str().unwrap(),
+            "-i",
+            "tree-trie",
+            "-a",
+            "leapfrog-triejoin",
+            "--engine",
+            "duckdb",
+            "--engine-memory-limit",
+            "2GiB",
+            "--metrics",
+            "build",
+        ]);
+        let stderr = stderr(&output);
+        assert!(output.status.success(), "{stderr}");
+        let duckdb = by_system(&reports, "duckdb");
+        assert_eq!(duckdb.len(), 1, "{stderr}");
+        assert_eq!(duckdb[0]["axes"]["engine_memory_limit"], 2_147_483_648u64);
+        for group in duckdb[0]["criterion_groups"].as_array().unwrap() {
+            let name = group["group"].as_str().unwrap();
+            assert!(name.ends_with("/duckdb-t1"), "{name}");
+        }
+        assert!(stderr.contains("engine memory limit"), "{stderr}");
+    }
+
     #[test]
     fn bench_join_adds_engines_beside_its_one_kermit_cell() {
         let tmp = TempDir::new().unwrap();

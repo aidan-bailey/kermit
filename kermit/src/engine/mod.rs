@@ -149,8 +149,8 @@ pub trait Engine {
     /// with the engine.
     const CAPABILITIES: Capabilities;
 
-    /// The engine's configuration. DuckDB: its thread count (default 1) and
-    /// where it spills. Nemo: `()`.
+    /// The engine's configuration. DuckDB: its thread count (default 1), its
+    /// memory limit (default 8 GB) and where it spills. Nemo: `()`.
     type Settings: Default + Clone + fmt::Debug;
     /// The query's relations inside the engine: what `load` leaves, untimed.
     type Loaded;
@@ -164,6 +164,12 @@ pub trait Engine {
     /// threads`, and 1 for an engine that takes none
     /// ([`Capabilities::threaded`] false).
     fn threads(settings: &Self::Settings) -> usize;
+
+    /// The memory limit `settings` give the engine, in bytes: DuckDB's
+    /// `memory_limit`, which the report records as `engine_memory_limit`.
+    /// `None`, the default, for an engine that takes none
+    /// ([`Capabilities::memory_limited`] false).
+    fn memory_limit(_settings: &Self::Settings) -> Option<u64> { None }
     /// The `engine_version` axis. DuckDB reads it from the running library
     /// (`pragma_version()`); Nemo, compiled in at a pinned revision, names that
     /// revision.
@@ -385,6 +391,7 @@ mod tests {
             2
         ]]);
         assert_eq!(RelationNames::threads(&()), 1);
+        assert_eq!(RelationNames::memory_limit(&()), None);
         assert_eq!(RelationNames::space(&built), None);
         assert!(RelationNames::supports(&prepared).is_ok());
     }

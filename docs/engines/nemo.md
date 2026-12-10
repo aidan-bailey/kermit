@@ -91,9 +91,10 @@ To move the pin:
 
 ## Settings and limits
 
-- `Settings` is `()`: Nemo has no kermit-side setting, and its capabilities are not `threaded`, so
-  `--engine-threads` does not apply to it (its report carries no `engine_threads`; the flag is a
-  usage error when no DuckDB engine is selected).
+- `Settings` is `()`: Nemo has no kermit-side setting, and its capabilities are neither
+  `threaded` nor `memory_limited`, so `--engine-threads` and `--engine-memory-limit` do not apply
+  to it (its report carries no `engine_threads` or `engine_memory_limit`; either flag is a usage
+  error when no DuckDB engine is selected).
 - An engine cell's preflight error names the benchmark, the query and the engine. `bench join
   --engine` runs the 64-byte Criterion group-name clash check over its kermit and engine cells, as
   `bench run` does.

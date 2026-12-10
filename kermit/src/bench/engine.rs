@@ -21,7 +21,7 @@ use {
         measure::{Materialized, Subject},
         Metric,
     },
-    crate::bench_report::MetadataLine,
+    crate::bench_report::{format_bytes, MetadataLine},
     anyhow::Context,
     kermit::{
         db::{check_multiplicity, Catalog, Prepared},
@@ -199,13 +199,20 @@ impl<E: Engine + 'static> Cell for EngineCell<E> {
                 E::threads(&self.settings),
             ));
         }
+        if let Some(limit) = E::memory_limit(&self.settings) {
+            lines.push(MetadataLine::new(
+                "engine memory limit",
+                format!("{} ({limit} B)", format_bytes(limit)),
+            ));
+        }
         lines
     }
 
     /// `system` and, for an engine that takes a thread count,
-    /// `engine_threads`. The engine row omits `data_structure`, `algorithm`
-    /// and every `ds_*` axis; `engine_version` comes from the subject
-    /// ([`Cell::subject_axes`]).
+    /// `engine_threads`, and for one that takes a memory limit,
+    /// `engine_memory_limit` (bytes). The engine row omits `data_structure`,
+    /// `algorithm` and every `ds_*` axis; `engine_version` comes from the
+    /// subject ([`Cell::subject_axes`]).
     fn axes(&self) -> BTreeMap<String, serde_json::Value> {
         let mut axes = BTreeMap::from([(
             "system".to_string(),
@@ -216,6 +223,9 @@ impl<E: Engine + 'static> Cell for EngineCell<E> {
                 "engine_threads".to_string(),
                 serde_json::json!(E::threads(&self.settings)),
             );
+        }
+        if let Some(limit) = E::memory_limit(&self.settings) {
+            axes.insert("engine_memory_limit".to_string(), serde_json::json!(limit));
         }
         axes
     }
@@ -615,8 +625,8 @@ mod tests {
         assert_eq!(cell.trie_levels(), TrieLevels::All);
         let axes = cell.axes();
         assert_eq!(axes["system"], serde_json::json!("fake"));
-        // The fake has no thread count, and `engine_version` comes from the
-        // subject.
+        // The fake has no thread count or memory limit, and `engine_version`
+        // comes from the subject.
         assert_eq!(axes.len(), 1);
         const { assert!(!<EngineCell<Bag> as Cell>::PER_INDEX_BYTES) };
     }

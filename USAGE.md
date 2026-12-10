@@ -370,6 +370,9 @@ cargo run -p kermit --features engine-duckdb,engine-nemo -- bench probe triangle
   names the feature.
 - `--engine-threads N` sets DuckDB's threads (default 1, range `1..=available_parallelism()`);
   it applies to `--engine duckdb` only and is a usage error when no DuckDB engine is selected.
+- `--engine-memory-limit SIZE` sets DuckDB's `memory_limit` (default `8GB`; units `B`, `KB`, `MB`,
+  `GB`, `TB` in powers of 1000 or `KiB`, `MiB`, `GiB`, `TiB` in powers of 1024; range 1 MiB to
+  1 TiB), recorded in bytes as `engine_memory_limit`; DuckDB only, like `--engine-threads`.
 - `--materialize` adds a single-run `materialize` value to every cell. `--materialize-max-bytes B`
   (default 4294967296, range 1 MiB to 1 TiB) skips a `materialize` whose collected rows would
   exceed `B`, with a stderr note and a `materialize` metadata line.

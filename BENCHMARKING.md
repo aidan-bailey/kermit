@@ -162,8 +162,8 @@ So compare TreeTrie `build` across v5 and v6 only within that bound, as any
 two binaries already are.
 
 Reports with `schema_version` 8 measure what v7 measured: every report gains the `system`
-axis (`kermit`, `duckdb`, `nemo`), engine rows add `engine_version` (and `engine_threads` for
-DuckDB) and omit `data_structure`, `algorithm` and the `ds_*` axes, and `materialize` is a new opt-in
+axis (`kermit`, `duckdb`, `nemo`), engine rows add `engine_version` (and `engine_threads` and,
+since 2026-12-10, `engine_memory_limit` for DuckDB) and omit `data_structure`, `algorithm` and the `ds_*` axes, and `materialize` is a new opt-in
 phase. `kermit-lab` loads v7 and v8 together and back-fills `system = "kermit"`. See
 [Comparing against external engines](#comparing-against-external-engines).
 
@@ -473,7 +473,13 @@ asked only for `--verify` skips verification for that cell with the same note.
 **Threads and variance.** DuckDB runs one thread (`--engine-threads N` for more; DuckDB's rows record
 `engine_threads`), the parallelism of kermit's joins and serial builds. Probe numbers are single cold
 runs: compare them with other single runs, not with Criterion estimates. `--engine-threads` applies
-to DuckDB only and is refused without it. Every engine row records the engine's version
+to DuckDB only and is refused without it.
+
+**Memory.** DuckDB's `memory_limit` is 8 GB unless `--engine-memory-limit SIZE` raises it (DuckDB
+only, refused without it); every DuckDB row records it in bytes as `engine_memory_limit`. Past the
+limit DuckDB spills to disk, so at a scale where it spills its time grows faster than kermit's for
+reasons that are not the join: raise the limit there, and give runs that differ only in the limit
+their own `--name`. Every engine row records the engine's version
 (`engine_version`) and every report the allocator; do not mix reports across an engine pin move.
 
 ## Statistical tooling
