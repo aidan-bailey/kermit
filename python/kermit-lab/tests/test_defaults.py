@@ -8,6 +8,7 @@ from kermit_lab import defaults
 from kermit_lab.defaults import (
     SCOPED_AXIS_DEFAULTS,
     SCOPED_JOIN_AXIS_DEFAULTS,
+    SCOPED_SYSTEM_AXIS_DEFAULTS,
     apply_axis_defaults,
     apply_renamed_axis_values,
 )
@@ -92,7 +93,9 @@ def test_the_registries_are_scoped() -> None:
     `BINARY_AXIS_DEFAULTS` fills every row, for properties of the binary that
     wrote the report. Neither may hold an optimization axis.
     `SCOPED_JOIN_AXIS_DEFAULTS` is for structure-and-join axes, which one
-    structure's joins ran under a fixed value.
+    structure's joins ran under a fixed value. `SCOPED_SYSTEM_AXIS_DEFAULTS`
+    is for an engine's own axes, keyed by `system`, since engine rows have no
+    `data_structure`.
     `RENAMED_AXIS_VALUES` holds no default at all: it rewrites a value."""
     registries = sorted(
         name for name, value in vars(defaults).items()
@@ -100,7 +103,7 @@ def test_the_registries_are_scoped() -> None:
     )
     assert registries == [
         "BINARY_AXIS_DEFAULTS", "JOIN_AXIS_DEFAULTS", "RENAMED_AXIS_VALUES",
-        "SCOPED_AXIS_DEFAULTS", "SCOPED_JOIN_AXIS_DEFAULTS",
+        "SCOPED_AXIS_DEFAULTS", "SCOPED_JOIN_AXIS_DEFAULTS", "SCOPED_SYSTEM_AXIS_DEFAULTS",
     ]
     for registry in (defaults.JOIN_AXIS_DEFAULTS, defaults.BINARY_AXIS_DEFAULTS):
         assert not any(axis.startswith(("ds_", "algo_")) for axis in registry)
@@ -316,3 +319,31 @@ def test_join_order_is_not_back_filled_on_other_structures() -> None:
         "join_order": pd.Series([pd.NA], dtype="object"),
     })
     assert pd.isna(apply_axis_defaults(no_algorithm)["join_order"].iloc[0])
+
+
+def test_older_duckdb_rows_get_the_eight_gigabyte_limit() -> None:
+    """Every DuckDB row before `--engine-memory-limit` ran under DuckDB's
+    `'8GB'`, 8,000,000,000 bytes. A DuckDB row that carries the axis keeps
+    it; a Nemo row (no memory setting), a kermit row and a pre-v8 row (filled
+    as kermit) stay NA."""
+    df = pd.DataFrame({
+        "system": ["duckdb", "duckdb", "nemo", "kermit", pd.NA],
+        "data_structure": [pd.NA, pd.NA, pd.NA, "TreeTrie", "HashTrie"],
+        "engine_memory_limit": pd.array([pd.NA, 2147483648, pd.NA, pd.NA, pd.NA], dtype="Int64"),
+    })
+    out = apply_axis_defaults(df)
+    assert out["engine_memory_limit"].iloc[0] == 8_000_000_000
+    assert out["engine_memory_limit"].iloc[1] == 2147483648
+    assert out["engine_memory_limit"].iloc[2:].isna().all()
+    assert pd.isna(df["engine_memory_limit"].iloc[0]), "the caller's frame is untouched"
+    assert SCOPED_SYSTEM_AXIS_DEFAULTS == {("engine_memory_limit", "duckdb"): 8_000_000_000}
+
+
+def test_the_duckdb_limit_back_fills_a_frame_of_engine_rows_alone() -> None:
+    """A frame of engine rows alone may have no `data_structure` column at
+    all; the limit is keyed by `system`, so it still fills."""
+    df = pd.DataFrame({
+        "system": ["duckdb"],
+        "engine_memory_limit": pd.array([pd.NA], dtype="Int64"),
+    })
+    assert apply_axis_defaults(df)["engine_memory_limit"].tolist() == [8_000_000_000]

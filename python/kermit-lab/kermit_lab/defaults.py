@@ -18,8 +18,12 @@ properties of the binary that wrote the report, such as its allocator, which
 were the same for every row a pre-axis binary wrote. A third,
 `SCOPED_JOIN_AXIS_DEFAULTS`, is scoped to one structure's join rows: it holds
 a join axis that every join of that structure ran under one value, the hash
-index's `join_order`. A fourth, `RENAMED_AXIS_VALUES`, rewrites a value a
-later change renamed; the loader applies it even without back-filling.
+index's `join_order`. A fourth, `SCOPED_SYSTEM_AXIS_DEFAULTS`, is scoped to
+one engine's rows by `system`, since engine rows have no `data_structure`: it
+holds an engine setting that every row before its axis ran under one value,
+DuckDB's `engine_memory_limit`. A fifth, `RENAMED_AXIS_VALUES`, rewrites a
+value a later change renamed; the loader applies it even without
+back-filling.
 
 See `docs/specs/bench-report-schema.md` ("Standard axis prefixes").
 """
@@ -75,6 +79,16 @@ SCOPED_AXIS_DEFAULTS: dict[tuple[str, str], object] = {
 SCOPED_JOIN_AXIS_DEFAULTS: dict[tuple[str, str], object] = {
     # The hash index's join order before the axis was the derived one.
     ("join_order", "HashIndex"): "derived",
+}
+
+
+# (axis column, system) -> value to substitute for NaN on that engine's rows
+# only. Engine rows have no `data_structure`, so the structure-scoped
+# registries cannot reach them; a row of any other system keeps NaN.
+SCOPED_SYSTEM_AXIS_DEFAULTS: dict[tuple[str, str], object] = {
+    # Every DuckDB row before `--engine-memory-limit` (2026-12-10) ran under
+    # DuckDB's `'8GB'`, 8,000,000,000 bytes.
+    ("engine_memory_limit", "duckdb"): 8_000_000_000,
 }
 
 
@@ -147,7 +161,9 @@ def apply_axis_defaults(df: pd.DataFrame) -> pd.DataFrame:
     frame without the column a default keys
     on is left alone by it. A binary default (:data:`BINARY_AXIS_DEFAULTS`)
     fills every row. A scoped join default (:data:`SCOPED_JOIN_AXIS_DEFAULTS`)
-    fills only the join rows of its structure. Only columns present in ``df``
+    fills only the join rows of its structure. A system default
+    (:data:`SCOPED_SYSTEM_AXIS_DEFAULTS`) fills only its engine's rows, after
+    ``system`` itself is filled. Only columns present in ``df``
     are touched; absent columns are ignored. Mutates a copy, leaving the
     caller's frame unchanged.
     """
@@ -160,6 +176,11 @@ def apply_axis_defaults(df: pd.DataFrame) -> pd.DataFrame:
         for col, default in JOIN_AXIS_DEFAULTS.items():
             if col in out.columns:
                 out[col] = out[col].mask(out[col].isna() & joined, default)
+    if "system" in out.columns:
+        for (col, system), default in SCOPED_SYSTEM_AXIS_DEFAULTS.items():
+            if col in out.columns:
+                on_system = out["system"].isin([system])
+                out[col] = out[col].mask(out[col].isna() & on_system, default)
     if "data_structure" not in out.columns:
         return out
     for (col, data_structure), default in SCOPED_AXIS_DEFAULTS.items():

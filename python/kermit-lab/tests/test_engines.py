@@ -83,7 +83,10 @@ def engine_tree(tmp_path: Path) -> dict:
 
     _write_report(
         reports_dir, "duckdb-v8", kind="run",
-        axes={**base, "system": "duckdb", "engine_version": "v1.4.4", "engine_threads": 1},
+        axes={
+            **base, "system": "duckdb", "engine_version": "v1.4.4", "engine_threads": 1,
+            "engine_memory_limit": 8000000000,
+        },
         metadata=[],
         groups=_write_time_functions(
             criterion_root, "run/tri/duckdb-t1",
@@ -137,6 +140,9 @@ def test_engine_rows_carry_system_version_and_threads(engine_tree) -> None:
     nemo = df[df["system"] == "nemo"]
     assert set(nemo["engine_version"]) == {NEMO_VERSION}
     assert nemo["engine_threads"].isna().all()
+    assert set(duck["engine_memory_limit"]) == {8_000_000_000}
+    assert str(df["engine_memory_limit"].dtype) == "Int64"
+    assert nemo["engine_memory_limit"].isna().all()
     # An engine row has no structure, and the structure-scoped back-fills leave it so.
     engines = df[df["system"].isin(["duckdb", "nemo"])]
     assert engines["data_structure"].isna().all()

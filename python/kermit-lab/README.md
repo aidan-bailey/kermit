@@ -202,7 +202,8 @@ columns. No metric changed meaning at v6, so v5 and v6 reports load
 together.
 
 A v8 report adds the `system` axis (`kermit`, `duckdb`, `nemo`) to every report, the
-`engine_version` axis (and DuckDB's `engine_threads`) to engine rows, which have no
+`engine_version` axis (and DuckDB's `engine_threads` and `engine_memory_limit`, in bytes) to
+engine rows, which have no
 `data_structure`, `algorithm` or `ds_*` axis, and the `materialize` time phase.
 `kl.load` back-fills `system = "kermit"` on rows that lack it, so v7 and v8 reports load
 together (no metric changed meaning at v8), and `kermit_lab.analysis.cell_labels(df)` names a

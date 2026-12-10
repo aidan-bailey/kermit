@@ -59,6 +59,7 @@ _AXIS_INT_KEYS: tuple[str, ...] = (
     "index_rows",
     "answer_rows",
     "engine_threads",
+    "engine_memory_limit",
 )
 _AXIS_BOOL_KEYS: tuple[str, ...] = (
     "verified",
