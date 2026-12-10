@@ -1032,6 +1032,7 @@ mod tests {
         SweepCell::Engine(crate::options::EngineChoice {
             engine: EngineKind::Duckdb,
             threads,
+            memory_limit: kermit::engine::DUCKDB_DEFAULT_MEMORY_LIMIT,
         })
     }
 
@@ -1039,6 +1040,7 @@ mod tests {
         SweepCell::Engine(crate::options::EngineChoice {
             engine: EngineKind::Nemo,
             threads: 1,
+            memory_limit: kermit::engine::DUCKDB_DEFAULT_MEMORY_LIMIT,
         })
     }
 
@@ -1385,6 +1387,7 @@ mod tests {
         let choice = |engine| crate::options::EngineChoice {
             engine,
             threads: 1,
+            memory_limit: kermit::engine::DUCKDB_DEFAULT_MEMORY_LIMIT,
         };
         let engines = vec![choice(EngineKind::Duckdb), choice(EngineKind::Nemo)];
         let kermit = vec![Execution::for_structure(
@@ -1418,6 +1421,7 @@ mod tests {
         let engines = vec![crate::options::EngineChoice {
             engine: EngineKind::Nemo,
             threads: 1,
+            memory_limit: kermit::engine::DUCKDB_DEFAULT_MEMORY_LIMIT,
         }];
         let error = sweep_cells(Vec::new(), &[DsFlag::LayoutSeek], engines.clone())
             .unwrap_err()
@@ -1444,6 +1448,7 @@ mod tests {
         let engines = vec![crate::options::EngineChoice {
             engine: EngineKind::Nemo,
             threads: 1,
+            memory_limit: kermit::engine::DUCKDB_DEFAULT_MEMORY_LIMIT,
         }];
         let error = sweep_cells(Vec::new(), &[DsFlag::JoinOrder], engines.clone())
             .unwrap_err()

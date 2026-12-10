@@ -32,6 +32,11 @@ use {
     std::{error::Error, fmt},
 };
 
+/// DuckDB's memory limit when `--engine-memory-limit` is not given, in bytes:
+/// 8 GB in DuckDB's decimal units (`'8GB'`, which reads back as about
+/// 7.45 GiB), sized under the sweep tiers' 14 GiB cap.
+pub const DUCKDB_DEFAULT_MEMORY_LIMIT: u64 = 8_000_000_000;
+
 /// The external engines kermit can run, as `--engine` names them, whether or
 /// not this build compiled them in.
 ///
@@ -54,6 +59,7 @@ impl EngineKind {
             | Self::Duckdb => Capabilities {
                 name: "duckdb",
                 threaded: true,
+                memory_limited: true,
                 streams: true,
                 keeps_duplicates: true,
                 materialize_mutates: false,
@@ -62,6 +68,7 @@ impl EngineKind {
             | Self::Nemo => Capabilities {
                 name: "nemo",
                 threaded: false,
+                memory_limited: false,
                 streams: false,
                 keeps_duplicates: false,
                 materialize_mutates: true,
@@ -92,6 +99,10 @@ pub struct Capabilities {
     /// then names its cell (`duckdb-t1`) and fills the `engine_threads` axis.
     /// DuckDB: true. Nemo, which is single-threaded: false.
     pub threaded: bool,
+    /// Whether the engine takes a memory limit (`--engine-memory-limit`),
+    /// which then fills the `engine_memory_limit` axis. DuckDB: true. Nemo,
+    /// which has no memory setting: false.
+    pub memory_limited: bool,
     /// Whether [`Engine::stream`] is implemented, which `iteration` and
     /// `end_to_end` need. DuckDB: true. Nemo: false.
     pub streams: bool,
@@ -314,6 +325,7 @@ mod tests {
         const CAPABILITIES: Capabilities = Capabilities {
             name: "relation-names",
             threaded: false,
+            memory_limited: false,
             streams: true,
             keeps_duplicates: false,
             materialize_mutates: false,

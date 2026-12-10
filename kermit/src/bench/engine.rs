@@ -340,6 +340,7 @@ pub(crate) mod test_support {
         const CAPABILITIES: Capabilities = Capabilities {
             name: "fake",
             threaded: false,
+            memory_limited: false,
             streams: S,
             keeps_duplicates: K,
             materialize_mutates: !S,

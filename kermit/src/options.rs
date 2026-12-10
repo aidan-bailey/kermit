@@ -1129,10 +1129,10 @@ pub(crate) fn missing_feature(engine: EngineKind) -> anyhow::Error {
     )
 }
 
-/// `--engine` and `--engine-threads`: the engines a run adds beside its `-i` /
-/// `-a` cells. Flattened into `bench run` and `bench probe` (where `-i` and
-/// `-a` are then optional) and into `bench join` (where they stay required).
-/// The `--ds-*` flags never reach an engine.
+/// `--engine`, `--engine-threads` and `--engine-memory-limit`: the engines a
+/// run adds beside its `-i` / `-a` cells. Flattened into `bench run` and `bench
+/// probe` (where `-i` and `-a` are then optional) and into `bench join` (where
+/// they stay required). The `--ds-*` flags never reach an engine.
 #[derive(Args, Clone, Debug, Default)]
 pub(crate) struct EngineChoices {
     /// External engines to run beside the kermit cells, comma-separated or
@@ -1146,6 +1146,66 @@ pub(crate) struct EngineChoices {
     /// single-threaded: given without a DuckDB engine it is a usage error.
     #[arg(long, value_name = "N")]
     pub(crate) engine_threads: Option<usize>,
+
+    /// DuckDB's memory limit: a whole number and a unit, `B`, `KB`, `MB`,
+    /// `GB`, `TB` (powers of 1000, DuckDB's own meaning) or `KiB`, `MiB`,
+    /// `GiB`, `TiB` (powers of 1024), between 1 MiB and 1 TiB; default
+    /// `8GB`. Applies to `--engine duckdb` only: given without a DuckDB
+    /// engine it is a usage error.
+    #[arg(long, value_name = "SIZE", value_parser = parse_memory_limit)]
+    pub(crate) engine_memory_limit: Option<u64>,
+}
+
+/// `--engine-memory-limit`'s bounds, as `--materialize-max-bytes`'s: 1 MiB and
+/// 1 TiB.
+const MIN_ENGINE_MEMORY_LIMIT: u64 = 1 << 20;
+const MAX_ENGINE_MEMORY_LIMIT: u64 = 1 << 40;
+
+/// The units `--engine-memory-limit` reads, each with its multiplier. The
+/// binary units come first so that `GiB` is not read as a number ending in
+/// `Gi` and the unit `B`.
+const MEMORY_UNITS: [(&str, u64); 9] = [
+    ("KiB", 1 << 10),
+    ("MiB", 1 << 20),
+    ("GiB", 1 << 30),
+    ("TiB", 1 << 40),
+    ("KB", 1_000),
+    ("MB", 1_000_000),
+    ("GB", 1_000_000_000),
+    ("TB", 1_000_000_000_000),
+    ("B", 1),
+];
+
+/// Parses `--engine-memory-limit` into bytes: ASCII digits followed directly by
+/// one of [`MEMORY_UNITS`], within `MIN_ENGINE_MEMORY_LIMIT..=
+/// MAX_ENGINE_MEMORY_LIMIT`. Anything else is an error naming the units or the
+/// range, so a bad value stops the run before a relation loads.
+fn parse_memory_limit(text: &str) -> Result<u64, String> {
+    let unreadable = || {
+        format!(
+            "`{text}` is not a memory size: give a whole number and one of B, KB, MB, GB, TB, \
+             KiB, MiB, GiB, TiB (e.g. 8GB, 320GB, 16GiB)"
+        )
+    };
+    let (digits, multiplier) = MEMORY_UNITS
+        .iter()
+        .find_map(|&(unit, multiplier)| Some((text.strip_suffix(unit)?, multiplier)))
+        .ok_or_else(unreadable)?;
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(unreadable());
+    }
+    let out_of_range =
+        || format!("--engine-memory-limit must be between 1 MiB and 1 TiB, but `{text}` is not");
+    let bytes = digits
+        .parse::<u64>()
+        .ok()
+        .and_then(|count| count.checked_mul(multiplier))
+        .ok_or_else(out_of_range)?;
+    if (MIN_ENGINE_MEMORY_LIMIT..=MAX_ENGINE_MEMORY_LIMIT).contains(&bytes) {
+        Ok(bytes)
+    } else {
+        Err(out_of_range())
+    }
 }
 
 /// One resolved `--engine` cell.
@@ -1156,6 +1216,12 @@ pub(crate) struct EngineChoice {
     /// ([`Capabilities::threaded`](kermit::engine::Capabilities::threaded))
     /// reads it.
     pub(crate) threads: usize,
+    /// `--engine-memory-limit` in bytes, or
+    /// [`DUCKDB_DEFAULT_MEMORY_LIMIT`](kermit::engine::DUCKDB_DEFAULT_MEMORY_LIMIT)
+    /// without it; only an engine that takes a memory limit
+    /// ([`Capabilities::memory_limited`](kermit::engine::Capabilities::memory_limited))
+    /// reads it.
+    pub(crate) memory_limit: u64,
 }
 
 impl EngineChoice {
@@ -1178,8 +1244,9 @@ impl EngineChoices {
     ///
     /// # Errors
     ///
-    /// `--engine-threads` given with no DuckDB engine to reach (it would be
-    /// silently ignored, as #86 refuses a `--ds-*` flag with no cell), or
+    /// `--engine-threads` or `--engine-memory-limit` given with no DuckDB
+    /// engine to reach (it would be silently ignored, as #86 refuses a `--ds-*`
+    /// flag with no cell), or `--engine-threads`
     /// outside `1..=available_parallelism()`, or an engine whose cargo feature
     /// this build lacks.
     pub(crate) fn resolve(&self) -> anyhow::Result<Vec<EngineChoice>> {
@@ -1203,10 +1270,26 @@ impl EngineChoices {
                  single-threaded), but this run names no --engine {names}"
             );
         }
+        let memory_limited = |engine: &EngineKind| engine.capabilities().memory_limited;
+        if self.engine_memory_limit.is_some() && !self.engine.iter().any(memory_limited) {
+            let names: Vec<&str> = EngineKind::value_variants()
+                .iter()
+                .filter(|engine| memory_limited(engine))
+                .map(|engine| engine.capabilities().name)
+                .collect();
+            let names = names.join(" or --engine ");
+            anyhow::bail!(
+                "--engine-memory-limit applies to --engine {names} only (no other engine takes a \
+                 memory limit), but this run names no --engine {names}"
+            );
+        }
         if self.engine.is_empty() {
             return Ok(Vec::new());
         }
         let threads = self.engine_threads.unwrap_or(1);
+        let memory_limit = self
+            .engine_memory_limit
+            .unwrap_or(kermit::engine::DUCKDB_DEFAULT_MEMORY_LIMIT);
         if !(1..=available).contains(&threads) {
             anyhow::bail!("--engine-threads must be between 1 and {available}");
         }
@@ -1224,6 +1307,7 @@ impl EngineChoices {
             .map(|engine| EngineChoice {
                 engine,
                 threads,
+                memory_limit,
             })
             .collect())
     }
@@ -1283,6 +1367,7 @@ mod tests {
                 let choices = EngineChoices {
                     engine: engine.clone(),
                     engine_threads: Some(threads),
+                    engine_memory_limit: None,
                 };
                 assert_eq!(
                     choices.resolve_within(4).unwrap_err().to_string(),
@@ -1302,6 +1387,7 @@ mod tests {
         let choices = EngineChoices {
             engine: vec![EngineKind::Duckdb, EngineKind::Nemo],
             engine_threads: Some(2),
+            engine_memory_limit: None,
         };
         let cells = choices.resolve_within(4).unwrap();
         assert_eq!(cells[0].threads, 2);
@@ -1316,6 +1402,7 @@ mod tests {
             let choices = EngineChoices {
                 engine: vec![EngineKind::Duckdb],
                 engine_threads: Some(threads),
+                engine_memory_limit: None,
             };
             assert_eq!(
                 choices.resolve_within(4).unwrap_err().to_string(),
@@ -1325,10 +1412,91 @@ mod tests {
     }
 
     #[test]
+    fn parse_memory_limit_reads_decimal_and_binary_units() {
+        assert_eq!(parse_memory_limit("8GB"), Ok(8_000_000_000));
+        assert_eq!(parse_memory_limit("2GiB"), Ok(2_147_483_648));
+        assert_eq!(parse_memory_limit("320GB"), Ok(320_000_000_000));
+        assert_eq!(parse_memory_limit("1048576B"), Ok(1_048_576));
+        assert_eq!(parse_memory_limit("1TiB"), Ok(1_099_511_627_776));
+    }
+
+    #[test]
+    fn parse_memory_limit_refuses_what_it_cannot_read() {
+        for text in ["320gb", "320 GB", "GB", "1.5GB", "320", ""] {
+            let err = parse_memory_limit(text).unwrap_err();
+            assert!(
+                err.contains("B, KB, MB, GB, TB, KiB, MiB, GiB, TiB"),
+                "{text:?}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_memory_limit_is_bounded_to_one_mebibyte_through_one_tebibyte() {
+        for text in ["1048575B", "1099511627777B"] {
+            let err = parse_memory_limit(text).unwrap_err();
+            assert!(
+                err.contains("--engine-memory-limit must be between 1 MiB and 1 TiB"),
+                "{text:?}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn engine_memory_limit_parses_through_clap() {
+        let given = engine_choices(&["--engine", "duckdb", "--engine-memory-limit", "320GB"]);
+        assert_eq!(given.engine_memory_limit, Some(320_000_000_000));
+        assert_eq!(engine_choices(&[]).engine_memory_limit, None);
+        assert!(EngineCli::try_parse_from(["kermit", "--engine-memory-limit", "320gb"]).is_err());
+    }
+
+    /// Without a DuckDB engine the limit reaches no cell, so it is refused.
+    #[test]
+    fn engine_memory_limit_without_a_duckdb_engine_is_refused() {
+        for engine in [vec![], vec![EngineKind::Nemo]] {
+            let choices = EngineChoices {
+                engine: engine.clone(),
+                engine_memory_limit: Some(2_000_000_000),
+                ..EngineChoices::default()
+            };
+            assert_eq!(
+                choices.resolve_within(4).unwrap_err().to_string(),
+                "--engine-memory-limit applies to --engine duckdb only (no other engine takes a \
+                 memory limit), but this run names no --engine duckdb"
+            );
+        }
+    }
+
+    /// Every choice carries the limit, as every choice carries the thread
+    /// count; Nemo ignores it.
+    #[cfg(all(feature = "engine-duckdb", feature = "engine-nemo"))]
+    #[test]
+    fn engine_memory_limit_defaults_to_eight_gigabytes() {
+        let default = EngineChoices {
+            engine: vec![EngineKind::Duckdb],
+            ..EngineChoices::default()
+        };
+        assert_eq!(
+            default.resolve_within(4).unwrap()[0].memory_limit,
+            kermit::engine::DUCKDB_DEFAULT_MEMORY_LIMIT
+        );
+        assert_eq!(kermit::engine::DUCKDB_DEFAULT_MEMORY_LIMIT, 8_000_000_000);
+        let given = EngineChoices {
+            engine: vec![EngineKind::Duckdb, EngineKind::Nemo],
+            engine_memory_limit: Some(320_000_000_000),
+            ..EngineChoices::default()
+        };
+        let cells = given.resolve_within(4).unwrap();
+        assert_eq!(cells[0].memory_limit, 320_000_000_000);
+        assert_eq!(cells[1].memory_limit, 320_000_000_000);
+    }
+
+    #[test]
     fn an_engine_whose_feature_is_not_compiled_in_is_a_usage_error() {
         let choices = |engine| EngineChoices {
             engine: vec![engine],
             engine_threads: None,
+            engine_memory_limit: None,
         };
         for engine in [EngineKind::Duckdb, EngineKind::Nemo] {
             let name = engine.capabilities().name;
@@ -1337,6 +1505,7 @@ mod tests {
                 assert_eq!(resolved.unwrap(), vec![EngineChoice {
                     engine,
                     threads: 1,
+                    memory_limit: kermit::engine::DUCKDB_DEFAULT_MEMORY_LIMIT,
                 }]);
             } else {
                 assert_eq!(
@@ -1362,10 +1531,12 @@ mod tests {
         let choices = EngineChoices {
             engine: vec![engine, engine],
             engine_threads: None,
+            engine_memory_limit: None,
         };
         assert_eq!(choices.resolve_within(4).unwrap(), vec![EngineChoice {
             engine,
             threads: 1,
+            memory_limit: kermit::engine::DUCKDB_DEFAULT_MEMORY_LIMIT,
         }]);
     }
 
@@ -1374,10 +1545,12 @@ mod tests {
         let duckdb = EngineChoice {
             engine: EngineKind::Duckdb,
             threads: 4,
+            memory_limit: kermit::engine::DUCKDB_DEFAULT_MEMORY_LIMIT,
         };
         let nemo = EngineChoice {
             engine: EngineKind::Nemo,
             threads: 4,
+            memory_limit: kermit::engine::DUCKDB_DEFAULT_MEMORY_LIMIT,
         };
         assert_eq!(duckdb.label(), "duckdb-t4");
         assert_eq!(nemo.label(), "nemo");
@@ -1391,6 +1564,7 @@ mod tests {
         let choice = |engine| EngineChoice {
             engine,
             threads: 1,
+            memory_limit: kermit::engine::DUCKDB_DEFAULT_MEMORY_LIMIT,
         };
         let (duckdb, nemo) = (choice(EngineKind::Duckdb), choice(EngineKind::Nemo));
         for metric in [Metric::Build, Metric::Materialize] {
