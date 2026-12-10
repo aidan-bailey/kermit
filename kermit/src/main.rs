@@ -491,9 +491,9 @@ enum BenchSubcommand {
     },
 }
 
-// One `Commands` is parsed per process, so the gap between the `Bench` variant (every
-// bench flag) and `Join` costs nothing; boxing `BenchSubcommand` would only break the
-// tests that destructure through it.
+// One `Commands` is parsed per process, so the gap between the `Bench` variant
+// (every bench flag) and `Join` costs nothing; boxing `BenchSubcommand` would
+// only break the tests that destructure through it.
 #[allow(clippy::large_enum_variant)]
 #[derive(Subcommand)]
 enum Commands {
