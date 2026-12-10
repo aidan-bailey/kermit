@@ -1,8 +1,8 @@
 # DuckDB memory limit, the `keys` default, and the thesis sweep's harness fixes (KERMI-1)
 
-Date: 2026-12-10. Approved by the user in conversation the same day (both kermit designs and
-all five harness fixes); three corrections found while mapping the code are marked
-**Correction** and wait on the user's OK.
+Date: 2026-12-10. Approved by the user in conversation the same day: both kermit designs and
+the harness fixes, then three corrections found while mapping the code (marked **Correction**,
+each with the user's decision).
 
 ## Why
 
@@ -97,7 +97,7 @@ YouTube queries that only time out, a thread count to settle, and caches outside
 
 1. **DuckDB's limit in the scale stages.** `scale_probe.sh` gives the DuckDB cell
    `--engine-memory-limit 320GB`; the arm stays `default`, the tiers keep 8 GB.
-   **Correction** (approved: 384 GB): every scale stage but H2O 1e9 binds memory to socket 0
+   **Correction** (first approved: 384 GB; the user agreed to 320 GB): every scale stage but H2O 1e9 binds memory to socket 0
    (384 GiB), and the process also holds kermit's loaded relations (about 64 GiB at H2O 1e9),
    so 384 GB would end in a kernel kill rather than a spill. 320 GB (298 GiB) fits under every
    placement and stays above kermit's largest structure at scale (HashTrie, 236 GB).
@@ -106,7 +106,7 @@ YouTube queries that only time out, a thread count to settle, and caches outside
    replaces it (clap refuses a repeated flag). The `ky` arm becomes `al`
    (`--ds-layout-levels all`, guard `all-levels`) wherever `ky` is declared, tiered and
    tested; analyse.py's arm table then reads `all` against the `keys` default.
-3. **WatDiv 1000 expected counts: dropped. Correction.** The preprocessor's `expected.json`
+3. **WatDiv 1000 expected counts: dropped. Correction** (the user agreed). The preprocessor's `expected.json`
    holds a permutation of 1..12,400 for each stress test file: WatDiv's stress `.desc` files
    list query numbers, not cardinalities (all 121 compared queries disagree; q0004 expects
    4,583 where all five systems found 0). WatDiv 1000 keeps the DuckDB cross-check
@@ -119,12 +119,12 @@ YouTube queries that only time out, a thread count to settle, and caches outside
    cells now run to their own watchdog.
 5. **YouTube keeps triangle and clique4.** stage.py drops path3 and cycle4 from
    `sw-snap-youtube` (stage side, so already-generated data still stages).
-6. **`PAPER_THREADS = 4`.** The paper config becomes `pp4`; `placement_for` then runs it on
-   one socket with local memory (the pilot: presized:4 on one socket 17.5 s, presized:8 across
-   both 20.5 s). The H2O build arms keep their own counts (`p8`, `ps8`, `r8`). The pilot's
-   `paper8*` prescreen rows are renamed so the tier gate's estimates still find them.
-   **Correction to check:** presized:16 (every logical CPU, both sockets) was faster still,
-   13.6 s; 4 is the reading of the approved wording.
+6. **`PAPER_THREADS = 16`.** The paper config becomes `pp16`; `placement_for` then runs it on
+   every logical CPU of both sockets with interleaved memory (placement `all`). The pilot's
+   thread curve: presized:16 13.6 s, presized:4 on one socket 17.5 s, presized:8 across both
+   20.5 s. **Correction** (the approved wording read as 4; the user chose 16, the fastest).
+   The H2O build arms keep their own counts (`p8`, `ps8`, `r8`). The pilot's `paper8*`
+   prescreen rows are renamed so the tier gate's estimates still find them.
 7. **Caches in the run dir.** `lib.sh` and `gen_scale.sh` export `UV_CACHE_DIR=$W/cache/uv`;
    `build.sh` exports `CARGO_HOME=$W/cache/cargo`, seeded once from `~/.cargo` when present, so
    the build reuses the download the user chose to keep.
@@ -143,7 +143,7 @@ and how `query_seconds` learns a row's byte estimate.
 
 ## Separately, not in this change
 
-- The WatDiv preprocessor reads stress `.desc` files as cardinalities: a kermit issue to file
-  (with the user's OK).
+- The WatDiv preprocessor reads stress `.desc` files as cardinalities: filed as a Weaver bug
+  (the user's choice).
 - `SCALE_EST_MIN`, the DEADLINE and the code-freeze commit belong to setting up the thesis
   sweep itself.
