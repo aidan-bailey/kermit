@@ -1,8 +1,10 @@
-//! CLI smoke test: `--ds-layout-levels keys` records `ds_layout_levels:
-//! "keys"`, the absent flag records `"all"`, a payload query's `index` lines
-//! name their levels only under `keys`, the answers are the same under both,
-//! and the flag is refused by `bench ds` and on a structure without the
-//! dimension (#116). Mirrors `cli_hash_trie_layout_expansion.rs`.
+//! CLI smoke test: `--ds-layout-levels all` records `ds_layout_levels:
+//! "all"`, the absent flag records `"keys"` (the default since KERMI-1),
+//! `bench ds` records `"all"`, a payload query's `index` lines name their
+//! levels only under `keys`, the answers are the same under both, and the flag
+//! is refused by `bench ds` and on a structure without the dimension (#116).
+//! The explicit cases name `all`, the non-default value, so that a dropped flag
+//! fails. Mirrors `cli_hash_trie_layout_expansion.rs`.
 
 mod common;
 
@@ -20,7 +22,7 @@ fn assert_success(output: &std::process::Output) {
 }
 
 #[test]
-fn cli_bench_run_with_keys_records_the_axis() {
+fn cli_bench_run_with_all_records_the_axis() {
     let (output, report) = bench_run("triangle", &[
         "-i",
         "hash-trie",
@@ -29,14 +31,14 @@ fn cli_bench_run_with_keys_records_the_axis() {
         "-m",
         "space",
         "--ds-layout-levels",
-        "keys",
+        "all",
     ]);
     assert_success(&output);
-    assert_eq!(axes_of(&report)["ds_layout_levels"], "keys");
+    assert_eq!(axes_of(&report)["ds_layout_levels"], "all");
 }
 
 #[test]
-fn cli_bench_run_default_levels_are_all() {
+fn cli_bench_run_default_levels_are_keys() {
     let (output, report) = bench_run("triangle", &[
         "-i",
         "hash-trie",
@@ -46,11 +48,20 @@ fn cli_bench_run_default_levels_are_all() {
         "space",
     ]);
     assert_success(&output);
+    assert_eq!(axes_of(&report)["ds_layout_levels"], "keys");
+}
+
+/// `bench ds` builds one relation with no query, so no join key: it keeps
+/// every level whatever the `bench run` default is.
+#[test]
+fn cli_bench_ds_records_all_levels() {
+    let (output, report) = bench_ds("hash-trie", &[]);
+    assert_success(&output);
     assert_eq!(axes_of(&report)["ds_layout_levels"], "all");
 }
 
-/// Each query is prepared once per policy its cells need: the sorted cells
-/// under `all`, the HashTrie cell under `keys`.
+/// Each query is prepared once per policy its cells need, and the levels
+/// axis reaches the HashTrie cell alone.
 #[test]
 fn cli_bench_run_sweep_carries_levels_only_to_hash_trie_cells() {
     let (output, report) = bench_run("triangle", &[
@@ -61,7 +72,7 @@ fn cli_bench_run_sweep_carries_levels_only_to_hash_trie_cells() {
         "-m",
         "space",
         "--ds-layout-levels",
-        "keys",
+        "all",
     ]);
     assert_success(&output);
     let reports = reports_of(&report);
@@ -69,7 +80,7 @@ fn cli_bench_run_sweep_carries_levels_only_to_hash_trie_cells() {
     for r in &reports {
         let axes = &r["axes"];
         if axes["data_structure"] == "HashTrie" {
-            assert_eq!(axes["ds_layout_levels"], "keys", "{axes}");
+            assert_eq!(axes["ds_layout_levels"], "all", "{axes}");
         } else {
             assert!(axes.get("ds_layout_levels").is_none(), "{axes}");
         }

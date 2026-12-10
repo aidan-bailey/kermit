@@ -435,15 +435,18 @@ pub(crate) fn expansion_of<E: ExpansionPolicy>() -> ExpansionChoice {
 }
 
 /// `--ds-layout-levels`: whether a `HashTrie` index has a level per column
-/// (`all`, the default) or only up to its last join-key column (`keys`, the
+/// (`all`) or only up to its last join-key column (`keys`, the default: the
 /// trie of Freitag et al., VLDB 2020 §3.1; #116). Selects the `L` of
-/// `HashTrie<H, P, E, L>`.
+/// `HashTrie<H, P, E, L>`. The CLI default is `keys`, measured never worse than
+/// `all` in the KERMI-1 pilot; the library's `HashTrie` type default stays
+/// `AllLevels`, and `bench ds`, which has no query and so no join key, always
+/// builds `all`.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum LevelsChoice {
     /// A level per column (`AllLevels`).
-    #[default]
     All,
     /// Levels for the join keys only (`KeyLevels`).
+    #[default]
     Keys,
 }
 
@@ -558,8 +561,8 @@ pub(crate) struct LayoutChoices {
     /// Only valid when `--indexstructure hash-trie` is selected.
     #[arg(long = "ds-layout-expansion", value_name = "EXPANSION", value_enum)]
     hash_trie_expansion: Option<ExpansionChoice>,
-    /// Trie levels of `HashTrie<H, P, E, L>` (default: `all`): a level per
-    /// column, or `keys`, levels for the join keys only. Only valid when
+    /// Trie levels of `HashTrie<H, P, E, L>` (default: `keys`): levels for
+    /// the join keys only, or `all`, a level per column. Only valid when
     /// `--indexstructure hash-trie` is selected, and not on `bench ds`,
     /// whose relation has no query and so no join key.
     #[arg(long = "ds-layout-levels", value_name = "LEVELS", value_enum)]
@@ -2657,6 +2660,7 @@ mod tests {
         .unwrap();
         assert_eq!(choices.seek, SeekChoice::Linear);
         assert_eq!(DsChoices::default().seek, SeekChoice::Galloping);
+        assert_eq!(DsChoices::default().levels, LevelsChoice::Keys);
         assert!(DsChoices::resolve(
             IndexStructureSelector::HashTrie,
             &layout,

@@ -386,8 +386,10 @@ optimizations are classified into Layout, Config, or BuildMode.
   - **CLI:** `-i hash-trie --ds-layout-levels <all|keys>` (on `bench run`,
     `bench probe`, `bench join` and `kermit join`; `bench ds` refuses it,
     since its relation has no query and so no join key).
-  - **Choices:** `all` (default; a level per column, as before #116) and
-    `keys`.
+  - **Choices:** `keys` (the CLI default since 2026-12-10, KERMI-1) and
+    `all` (a level per column, as before #116; the default until then).
+    The library's type default stays `AllLevels`, and `bench ds` always
+    builds `all`.
   - **Type-level:** `HashTrie<H, P, E, L: LevelPolicy>`, `L` one of
     `AllLevels` or `KeyLevels` (`levels.rs`), with eight aliases more in the
     tests, each of the eight Layout cells again with a `Keys` suffix
@@ -429,8 +431,12 @@ optimizations are classified into Layout, Config, or BuildMode.
     [`hash-triejoin.md`](../algorithms/hash-triejoin.md).
   - **Cost for `all`:** none. `AllLevels` reads the arity, the value every
     site read before, and its zero-level root is uninhabited.
-  - **Measured:** not yet. `all` stays the default until the next sweep
-    (#99) measures `keys`; the flip is the owner's call.
+  - **Measured:** the KERMI-1 pilot (2026-12-08..10, the benchmark node):
+    `keys` was never worse than `all` beyond noise over 286 queries, end to
+    end 0.39-0.89x of `all` in single runs and 0.43-1.00x timed, with
+    0.38-0.44x the memory on WatDiv, JOB and H2O. The owner flipped the CLI
+    default to `keys` on that evidence (Amendment 1 of
+    `docs/specs/2026-11-02-join-key-levels-design.md`).
   - **Parity with the paper** (`docs/specs/2026-11-02-join-key-levels-design.md`):
 
     | Element (Freitag et al., VLDB 2020) | kermit |

@@ -43,7 +43,8 @@ SCOPED_AXIS_DEFAULTS: dict[tuple[str, str], object] = {
     # Every HashTrie before issue #92 built all levels at construction.
     ("ds_layout_expansion", "HashTrie"): "eager",
     # Every HashTrie index had a level per column before `--ds-layout-levels`
-    # (#116), and `all` stays the default.
+    # (#116); a row without the axis ran `all`, though the CLI default is
+    # `keys` since 2026-12-10 (every row since records the axis).
     ("ds_layout_levels", "HashTrie"): "all",
     # Pre-Config HashTrie reports used the historical load factor.
     ("ds_config_load_factor", "HashTrie"): 0.7,

@@ -281,9 +281,9 @@ When pivoting bench reports in kermit-lab, downstream code should:
   structure reuses one set of indexes for `iteration`, which is the same
   state.
 - `ds_layout_levels` (HashTrie only, `"all"` / `"keys"`, #116): whether a
-  HashTrie index has a level per column (`all`, the default) or levels up to
-  its last join-key column only (`keys`), the other columns kept as payload in
-  its leaf rows. Under `keys` a query's indexes, and so `build`, `space`,
+  HashTrie index has a level per column (`all`, the CLI default until
+  2026-12-10) or levels up to its last join-key column only (`keys`, the CLI
+  default since), the other columns kept as payload in its leaf rows. Under `keys` a query's indexes, and so `build`, `space`,
   `iteration` and the `index` lines, can differ from `all`'s; the answers do
   not. Emitted on `bench run`, `bench probe`, `bench join` and `bench ds`
   reports of HashTrie (`bench ds` always `"all"`: it refuses the flag).
@@ -356,4 +356,5 @@ bump — the `axes` field is an open map.
 | 8       | 2026-11-02 | External engines (DuckDB, Nemo, in process; `--engine`) and the opt-in `materialize` metric. New axes: `system` (on every report: `kermit`, `duckdb`, `nemo`), `engine_version` and `engine_threads` (engine rows only). Engine rows omit `data_structure`, `algorithm` and every `ds_*` axis. New Criterion function `materialize`, and a probe's single-run `materialize` value under `--materialize`. No metric changes what it measures, so kermit-lab loads v7 and v8 reports together and back-fills `system = "kermit"`. |
 | 8 (no bump) | 2026-11-03 | A fourth kermit cell, `HashIndex` × `BinaryHashJoin` (a left-deep pipelined binary hash join over a keyed hash index): new `data_structure` and `algorithm` axis values, and `ds_layout_hasher` on the new structure's reports. The `index` line's ` levels {n}` suffix, which the 2026-11-02 `ds_layout_levels` row introduced under `keys`, also appears on a HashIndex index, with its key length as `n` (` levels 0` for the driver). Additive: no metric changes meaning and no existing key changes type, so `schema_version` stays 8. kermit-lab needs no new back-fill. |
 | 8 (no bump) | 2026-11-17 | The `join_order` axis (`--join-order derived\|cost-based`, which follows `--optimiser` when unset), on the `HashIndex` × `BinaryHashJoin` cell's rows only, and a `join order` metadata line (after the cell's other metadata lines, before `allocator`). The hash-index cell's Criterion group now leads its cell segment with the join order (`…/{derived\|cost-based}/HashIndex/BinaryHashJoin`); every other cell's group is unchanged, so a hash-index group written before this change has no join-order segment. Additive: no metric changes meaning and no existing key changes type, so `schema_version` stays 8. kermit-lab back-fills `derived` on older hash-index join rows (`SCOPED_JOIN_AXIS_DEFAULTS`). |
+| 8 (no bump) | 2026-12-10 | The CLI's HashTrie levels default becomes `keys` (it was `all`), after the KERMI-1 pilot. Every HashTrie report records `ds_layout_levels` from its type, so rows from either side of the switch stay labelled and `schema_version` stays 8; `bench ds` still records `all`. Earlier rows without the axis keep the `all` back-fill, which is what they ran. |
 | 8 (no bump) | 2026-12-10 | DuckDB rows carry `engine_memory_limit` (`--engine-memory-limit`, bytes, default 8,000,000,000). Additive: no metric changes meaning and no existing key changes type, so `schema_version` stays 8. kermit-lab back-fills 8,000,000,000 on older DuckDB rows. |

@@ -664,3 +664,22 @@ Each phase leaves the CI gate green.
   - the Gotchas on singleton pruning (the macro is nested, with 16 cells) and on index planning
     (`levels`, and exact sharing).
 - **`ARCHITECTURE.md`:** planning, and the HashTrie and Hash Triejoin sections.
+
+## Amendment 1 (2026-12-10): the CLI default flips to keys
+
+The design shipped `all` as the CLI default "until measured" (the next sweep, #99). The KERMI-1
+pilot on the benchmark node (2026-12-08..10) measured it: HashTrie with `--ds-layout-levels keys`
+was never worse than `all` beyond noise over 286 queries, end to end 0.39-0.89x of `all` in single
+runs and 0.43-1.00x timed, with 0.38-0.44x the memory on WatDiv, JOB and H2O. The owner chose to
+flip kermit's CLI default to `keys` (`LevelsChoice`'s default; the design
+`docs/specs/2026-12-10-duckdb-memory-limit-and-keys-default-design.md`).
+
+- **Changed:** `--ds-layout-levels` defaults to `keys` on `bench run`, `bench probe`, `bench join`
+  and `kermit join`.
+- **Unchanged:** `all` stays a value; the library's `HashTrie` type default stays `AllLevels`; the
+  sorted, hash-index and engine cells are untouched; `bench ds`, which has no query and so no join
+  key, is pinned to `all` (it still refuses the flag); kermit-lab still back-fills `all` on rows
+  without the axis, which is what they ran.
+- **Reports:** every HashTrie row already records `ds_layout_levels` from its type, so rows from
+  either side of the switch stay labelled; no schema bump (an "8 (no bump)" row in
+  `docs/specs/bench-report-schema.md`).

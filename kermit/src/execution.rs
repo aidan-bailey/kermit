@@ -1028,7 +1028,7 @@ mod tests {
                 hasher: HasherChoice::Fxhash,
                 pruning: PruningChoice::Off,
                 expansion: ExpansionChoice::Eager,
-                levels: LevelsChoice::All,
+                levels: LevelsChoice::Keys,
                 config: HashTrieConfig::default(),
                 build: HashTrieBuildMode::Bulk,
             })
@@ -2088,7 +2088,7 @@ mod tests {
             hasher: HasherChoice::Sip,
             pruning: PruningChoice::Off,
             expansion: ExpansionChoice::Eager,
-            levels: LevelsChoice::All,
+            levels: LevelsChoice::Keys,
             config: HashTrieConfig::default(),
             build: radix,
         }));

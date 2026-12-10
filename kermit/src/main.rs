@@ -956,7 +956,12 @@ fn run_ds_bench_command(
              query with bench run or bench join."
         );
     }
-    let choices = DsChoices::resolve(indexstructure, &layout, &config, &build)?;
+    // Pinned, not defaulted: with no query there is no join key, so `bench ds`
+    // builds every level whatever the `bench run` default (`keys`) is.
+    let choices = DsChoices {
+        levels: options::LevelsChoice::All,
+        ..DsChoices::resolve(indexstructure, &layout, &config, &build)?
+    };
     let group_name = bench_args.name.as_deref().unwrap_or(DEFAULT_DS_GROUP);
     let criterion = CriterionSettings::from_args(bench_args);
     let mut sink = ReportSink::open(bench_args.report_json.as_deref(), BenchKind::Ds)?;

@@ -7,7 +7,8 @@ cargo run -- bench run triangle -i tree-trie -a leapfrog-triejoin  # Run a named
 cargo run -- bench run triangle -i hash-trie -a hash-triejoin      # The hash-trie pairing (pairs only with hash-triejoin)
 cargo run -- bench run triangle -i hash-trie -a hash-triejoin --ds-layout-pruning on  # Pruning Layout axis
 cargo run -- bench run triangle -i hash-trie -a hash-triejoin --ds-layout-expansion lazy  # Lazy child expansion Layout axis
-cargo run -- bench run triangle -i hash-trie -a hash-triejoin --ds-layout-levels keys  # Join-key levels Layout axis (#116): levels up to each index's last join key
+cargo run -- bench run triangle -i hash-trie -a hash-triejoin --ds-layout-levels keys  # Join-key levels Layout axis (#116): levels up to each index's last join key (the default)
+cargo run -- bench run triangle -i hash-trie -a hash-triejoin --ds-layout-levels all   # A level per column (the default until 2026-12-10)
 cargo run -- bench run triangle -i tree-trie -a leapfrog-triejoin --ds-layout-seek galloping  # Sorted-trie seek Layout axis
 cargo run -- bench run triangle -i hash-trie -a hash-triejoin --ds-config load-factor=0.5  # Config axis
 cargo run -- bench run triangle -i hash-trie -a hash-triejoin --ds-config root-capacity=tuples  # Config axis: root sized once from the tuple count (#88)

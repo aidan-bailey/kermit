@@ -27,7 +27,7 @@ The binary and its library: the query lifecycle (`kermit::db`), the cells and be
 
 - **Every `--ds-*` flag resolves through `DsChoices::resolve`** (`src/options.rs`). A new flag needs a `DsFlag` variant with its row in `DsFlag::structures` (the one table of which structure has which axis), which `validate_config_choices` / `validate_build_choices` and `resolve_sweep` read; a flag that `-a` leaves without a cell is rejected. `--ds-build` is keyed per structure (`BuildChoices::STRUCTURES`, a field of `BuildModes`).
 - **A value valid only under another axis's value is rejected without it, never implied** (`Prerequisite`): `hash-trie=presized:N` requires `root-capacity=tuples`, `hash-trie=incremental` requires `child-capacity=grow`.
-- **Each Layout product is expanded in one macro**: `with_hash_trie_layout!` (one rule per dimension: `@hasher`, `@pruning`, `@expansion`, `@levels`; `bench ds` uses the three-dimension form, leaving `AllLevels`), `with_sorted_trie_layout!`, `with_hash_index_layout!`. `HashHtj` derives its labels from its types (`hasher_of::<H>()`, `pruning_of::<P>()`), never from the flags. `bench ds` rejects `--ds-layout-levels` and `--ds-layout-seek`.
+- **Each Layout product is expanded in one macro**: `with_hash_trie_layout!` (one rule per dimension: `@hasher`, `@pruning`, `@expansion`, `@levels`; `bench ds` uses the three-dimension form, leaving `AllLevels`, and `run_bench_ds` pins `levels` to `all` since the CLI default is `keys`), `with_sorted_trie_layout!`, `with_hash_index_layout!`. `HashHtj` derives its labels from its types (`hasher_of::<H>()`, `pruning_of::<P>()`), never from the flags. `bench ds` rejects `--ds-layout-levels` and `--ds-layout-seek`.
 
 ## Reports and Criterion
 
