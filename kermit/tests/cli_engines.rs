@@ -481,8 +481,6 @@ mod with_both_engines {
         assert!(reports.is_empty());
     }
 
-    /// `bench join` takes `-i` / `-a` as before and adds the engines beside
-    /// them.
     /// A given limit reaches the DuckDB row in bytes, and the cell's label
     /// stays `duckdb-t1`.
     #[test]
@@ -521,6 +519,8 @@ mod with_both_engines {
         assert!(stderr.contains("engine memory limit"), "{stderr}");
     }
 
+    /// `bench join` takes `-i` / `-a` as before and adds the engines beside
+    /// them.
     #[test]
     fn bench_join_adds_engines_beside_its_one_kermit_cell() {
         let tmp = TempDir::new().unwrap();
