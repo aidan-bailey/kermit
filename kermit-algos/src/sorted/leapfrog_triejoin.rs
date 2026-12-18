@@ -2,9 +2,8 @@
 //!
 //! The triejoin coordinates one [`TrieIterator`] per body predicate, descending
 //! the relations in lockstep variable by variable. At each depth it delegates
-//! the inner intersection to [`LeapfrogJoinIter`]; iterators are swapped in and
-//! out of the inner join as the depth changes so that only the relations
-//! mentioning the current variable participate.
+//! the inner intersection to [`LeapfrogJoinIter`], over only the iterators of
+//! the relations that mention the current variable.
 //!
 //! See the original paper: [Leapfrog Triejoin: a worst-case optimal join
 //! algorithm](https://arxiv.org/abs/1210.0481).
@@ -15,63 +14,46 @@ use {
         join_algo::{assert_index_count, JoinAlgo},
         sorted::leapfrog_join::LeapfrogJoinIter,
     },
-    kermit_iters::{LinearIterator, TrieIterable, TrieIterator, TrieIteratorWrapper},
+    kermit_iters::{LinearIterator, TrieIterable, TrieIterator},
 };
 
 /// An iterator that performs the [Leapfrog Triejoin algorithm](https://arxiv.org/abs/1210.0481).
 ///
 /// Coordinates multiple trie iterators (one per body predicate) to compute a
-/// multi-way join. At each variable/depth, only the iterators that mention
-/// that variable participate in the inner [`LeapfrogJoinIter`]; iterators
-/// are swapped in and out as the depth changes.
+/// multi-way join. At each variable/depth, only the iterators whose
+/// predicate carries that variable take part in the inner
+/// [`LeapfrogJoinIter`]: the depth's *participants*.
 ///
-/// # State machine
+/// # One leapfrog join, a participant set per depth
 ///
-/// At any moment, every body-predicate iterator is in **exactly one** of two
-/// places:
+/// Veldhuizen keeps one leapfrog join per variable, each over an array of
+/// pointers to the iterators that carry it (§3.5), so an iterator is shared
+/// by the join of every variable it carries. Here the iterators live once,
+/// in the one inner [`LeapfrogJoinIter`], and `participants[d]` holds the
+/// *slots* of depth `d`'s: every depth change hands the new depth's slots to
+/// the leapfrog ([`set_participants`](LeapfrogJoinIter::set_participants))
+/// and moves no iterator.
 ///
-/// - in `idle_iterators[i]` as `Some(iter)` — *idle*; not currently joining;
-/// - in `leapfrog.iterators` — *active*; participating in the inner leapfrog at
-///   the current depth.
-///
-/// `active_iter_indices` names the slot each active iterator was lent from
-/// (parallel to `leapfrog.iterators`). The only function that moves
-/// iterators between the two places is [`update_iters`](Self::update_iters),
-/// called by every depth change ([`triejoin_open`](Self::triejoin_open) /
-/// [`triejoin_up`](Self::triejoin_up)).
-///
-/// ## Why this deviates from the paper
-///
-/// Veldhuizen's pseudocode keeps one persistent leapfrog per level over
-/// freely-aliased iterator arrays; a depth change just switches which array
-/// is consulted. Safe Rust cannot alias owned iterators across levels, so
-/// this implementation instead encodes "which iterators participate at the
-/// current depth" by *moving* them between the idle pool and the inner
-/// [`LeapfrogJoinIter`] (which owns its `Vec` of iterators). The observable
-/// join semantics are identical; the cost is a drain/refill per depth
-/// change, accepted to keep the implementation in safe, ownership-idiomatic
-/// Rust. The refill reuses the one inner leapfrog's buffers, so a depth
-/// change moves iterators but allocates nothing (issue #83).
+/// One join can serve every depth because a leapfrog join carries nothing
+/// across a depth change. On the way down, `leapfrog_init` seeds it afresh.
+/// On the way back up, every participant of the parent depth still sits on
+/// the key the triejoin descended from, so any ring order is sorted there
+/// and `next` or `seek` may step it at once.
 pub(crate) struct LeapfrogTriejoinIter<IT>
 where
     IT: TrieIterator,
 {
     /// Number of variables in the join (i.e. the maximum depth).
     arity: usize,
-    /// Idle trie iterators, indexed by body-predicate position. The slot is
-    /// `Some` while the iterator is idle and `None` while it is lent to
-    /// `leapfrog`.
-    idle_iterators: Vec<Option<IT>>,
-    /// The `idle_iterators` slot each iterator in `leapfrog.iterators` was
-    /// lent from, in the same order.
-    active_iter_indices: Vec<usize>,
-    /// `participants[d - 1]`: the `idle_iterators` slots of every iterator
-    /// whose predicate carries the variable bound at depth `d` (the paper's
-    /// per-variable leapfrog joins, §3.5).
+    /// `participants[d]`: the slots in `leapfrog.iterators` of every
+    /// iterator whose predicate carries the variable bound at depth `d` (the
+    /// paper's per-variable leapfrog joins, §3.5). `participants[0]`, the
+    /// root's, is empty.
     participants: Vec<Vec<usize>>,
     /// Current depth in the join: `0` = the root, `1..=arity` = a variable.
     depth: usize,
-    /// The inner leapfrog join operating at the current depth (empty at
+    /// The inner leapfrog join. It holds every iterator, by body-predicate
+    /// position, and runs over the current depth's participants (none at
     /// depth 0).
     leapfrog: LeapfrogJoinIter<IT>,
 }
@@ -106,51 +88,28 @@ where
     pub(crate) fn new(
         variable_ordering: &[usize], predicate_variables: &[Vec<usize>], iters: Vec<IT>,
     ) -> Self {
-        let participants = variable_ordering
-            .iter()
-            .map(|v| {
+        // The root binds no variable, so nothing takes part there.
+        let root = std::iter::once(Vec::new());
+        let participants = root
+            .chain(variable_ordering.iter().map(|v| {
                 (0..predicate_variables.len())
                     .filter(|&i| predicate_variables[i].contains(v))
                     .collect()
-            })
+            }))
             .collect();
+        let mut leapfrog = LeapfrogJoinIter::new(iters);
+        leapfrog.set_participants(&[]);
         LeapfrogTriejoinIter {
             arity: variable_ordering.len(),
-            idle_iterators: iters.into_iter().map(Some).collect(),
-            active_iter_indices: Vec::new(),
             participants,
             depth: 0,
-            leapfrog: LeapfrogJoinIter::new(vec![]),
+            leapfrog,
         }
     }
 
-    /// Restores the [state-machine](Self#state-machine) invariant after a
-    /// depth change: returns every active iterator to its idle slot, then
-    /// lends the new depth's participants to the leapfrog through
-    /// [`refill`](LeapfrogJoinIter::refill), which reuses its buffers and so
-    /// saves two allocations and two frees per depth change (issue #83). At
-    /// depth 0 the leapfrog stays empty.
-    fn update_iters(&mut self) {
-        debug_assert_eq!(self.active_iter_indices.len(), self.leapfrog.k());
-        let lent = self.active_iter_indices.drain(..);
-        for (slot, iter) in lent.zip(self.leapfrog.iterators.drain(..)) {
-            self.idle_iterators[slot] = Some(iter);
-        }
-        if self.depth == 0 {
-            return;
-        }
-        let participants = &self.participants[self.depth - 1];
-        let idle_iterators = &mut self.idle_iterators;
-        self.leapfrog.refill(participants.iter().map(|&slot| {
-            idle_iterators[slot]
-                .take()
-                .expect("a participant is idle until it is lent")
-        }));
-        self.active_iter_indices.extend_from_slice(participants);
-    }
-
-    /// Ascends the first `opened` active iterators, the ones that descended
-    /// to the current depth, and returns to the parent depth.
+    /// Ascends the first `opened` participants of the current depth, the
+    /// ones that descended to it, and returns to the parent depth, whose
+    /// participants the leapfrog runs over again.
     ///
     /// # Panics
     ///
@@ -159,14 +118,15 @@ where
     /// drifted apart, or the iterator's `up` is buggy: always a programming
     /// error.
     fn ascend(&mut self, opened: usize) {
-        for iter in &mut self.leapfrog.iterators[..opened] {
+        for &slot in &self.participants[self.depth][..opened] {
             assert!(
-                iter.up(),
+                self.leapfrog.iterators[slot].up(),
                 "an iterator that descended must be able to move back up (LFTJ invariant)"
             );
         }
         self.depth -= 1;
-        self.update_iters();
+        self.leapfrog
+            .set_participants(&self.participants[self.depth]);
     }
 
     /// Algorithm 5, `triejoin-open`: descends one variable, opening each
@@ -182,28 +142,25 @@ where
     /// parent level, so the caller may advance or ascend there without
     /// backing out first. That honours [`TrieIterator::open`]'s contract that
     /// a failed open leaves the position unchanged, which
-    /// [`TrieIteratorWrapper`] depends on: it pushes nothing when `open`
-    /// fails, and would otherwise run one level out of step with the join,
-    /// overwriting the wrong key on its tuple stack.
+    /// [`enumerate`](Self::enumerate) depends on: it steps the parent depth
+    /// straight after a child's failed open.
     fn triejoin_open(&mut self) -> bool {
         if self.depth == self.arity {
             return false;
         }
-        // As in the paper, the depth rises before the opens. Here that is
-        // also what selects the iterators to open: `update_iters` lends the
-        // new depth's participants to the leapfrog.
+        // As in the paper, the depth rises before the opens: the new depth's
+        // participants are the iterators to open.
         self.depth += 1;
-        self.update_iters();
+        let participants = &self.participants[self.depth];
+        self.leapfrog.set_participants(participants);
         // Open each participant in turn, stopping at the first that refuses
         // (its position is then unchanged, and the later ones are not asked).
-        let opened = self
-            .leapfrog
-            .iterators
-            .iter_mut()
-            .map(|iter| iter.open())
-            .take_while(|&opened| opened)
+        let iterators = &mut self.leapfrog.iterators;
+        let opened = participants
+            .iter()
+            .take_while(|&&slot| iterators[slot].open())
             .count();
-        if opened == self.leapfrog.k() && self.leapfrog.leapfrog_init() {
+        if opened == participants.len() && self.leapfrog.leapfrog_init() {
             return true;
         }
         self.ascend(opened);
@@ -216,8 +173,47 @@ where
         if self.depth == 0 {
             return false;
         }
-        self.ascend(self.leapfrog.k());
+        self.ascend(self.participants[self.depth].len());
         true
+    }
+
+    /// Emits every answer below the current prefix: binds the next variable
+    /// to each key of its leapfrog join in turn and, under each key, emits
+    /// the row if that was the last variable and binds the rest if not.
+    ///
+    /// `order[d - 1]` is the variable bound at depth `d`, and `tuple` is one
+    /// scratch row in canonical order, so each key is written straight to
+    /// its variable's column and no result tuple is ever allocated (issue
+    /// #65).
+    ///
+    /// **Contract.** The triejoin stands on a key at every depth up to the
+    /// current one (or at the root), and stands there again on return: the
+    /// open below is matched by the `up`, and a failed open moves nothing.
+    ///
+    /// This is the depth-first walk of the trie the join presents (§3.5),
+    /// written against the triejoin rather than through
+    /// [`kermit_iters::TrieIteratorWrapper`], whose generic walk asks
+    /// `at_end` before every `next`, tries an `open` below every leaf and
+    /// lends the row in descent order to be copied out: about 6% of the join
+    /// time on the benchmark queries, and a third on a plain scan.
+    fn enumerate<S: FnMut(&[usize])>(
+        &mut self, order: &[usize], tuple: &mut [usize], emit: &mut S,
+    ) {
+        if !self.open() {
+            return; // no key at the next depth under this prefix
+        }
+        let variable = order[self.depth - 1];
+        let mut key = self.key();
+        while let Some(bound) = key {
+            tuple[variable] = bound;
+            if self.depth == self.arity {
+                emit(tuple);
+            } else {
+                self.enumerate(order, tuple, emit);
+            }
+            key = self.next();
+        }
+        self.up();
     }
 }
 
@@ -232,8 +228,7 @@ where
 
 /// The linear-iterator operations are the current depth's leapfrog join's
 /// (§3.5). At the root, as in the paper, only `open` is permitted: `key` is
-/// `None` and `at_end` is `true` there, which is all [`TrieIteratorWrapper`]
-/// asks before it opens.
+/// `None` and `at_end` is `true` there.
 impl<IT> LinearIterator for LeapfrogTriejoinIter<IT>
 where
     IT: TrieIterator,
@@ -251,19 +246,6 @@ where
     fn seek(&mut self, seek_key: usize) -> bool { self.leapfrog.leapfrog_seek(seek_key) }
 
     fn at_end(&self) -> bool { self.depth == 0 || self.leapfrog.at_end() }
-}
-
-impl<IT> IntoIterator for LeapfrogTriejoinIter<IT>
-where
-    IT: TrieIterator,
-{
-    type IntoIter = TrieIteratorWrapper<Self>;
-    type Item = Vec<usize>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        let arity = self.arity;
-        TrieIteratorWrapper::with_arity(self, arity)
-    }
 }
 
 /// Entry point for the Leapfrog Triejoin algorithm, implementing
@@ -287,21 +269,12 @@ where
             .map(|&id| indexes[id].trie_iter())
             .collect();
         let order = &query.plan().variable_ordering;
-        let mut descents =
-            LeapfrogTriejoinIter::new(order, &query.analysis().predicate_variables, trie_iters)
-                .into_iter();
-
-        // The triejoin yields each tuple in descent order: position `pos`
-        // binds variable `order[pos]`. Scatter it into one scratch row in
-        // canonical (head-first) order, so no result tuple is ever allocated
-        // (issue #65).
+        let mut triejoin =
+            LeapfrogTriejoinIter::new(order, &query.analysis().predicate_variables, trie_iters);
+        // One scratch row in canonical (head-first) order, which `enumerate`
+        // fills a variable at a time.
         let mut tuple = vec![0usize; order.len()];
-        while let Some(descent_tuple) = descents.advance() {
-            for (&v, &key) in order.iter().zip(descent_tuple) {
-                tuple[v] = key;
-            }
-            emit(&tuple);
-        }
+        triejoin.enumerate(order, &mut tuple, &mut emit);
     }
 }
 
@@ -324,15 +297,30 @@ mod tests {
         kermit_parser::JoinQuery,
     };
 
-    /// Collect triejoin results end-to-end via `into_iter().collect()`.
+    /// Every answer below the triejoin's current position, through the
+    /// `enumerate` that `join_for_each` runs, in descent order: column `d`
+    /// holds the variable bound at depth `d + 1`.
+    fn descents<IT: TrieIterator>(mut triejoin: LeapfrogTriejoinIter<IT>) -> Vec<Vec<usize>> {
+        let descent_order: Vec<usize> = (0..triejoin.arity).collect();
+        let mut tuple = vec![0; triejoin.arity];
+        let mut rows = Vec::new();
+        triejoin.enumerate(&descent_order, &mut tuple, &mut |row: &[usize]| {
+            rows.push(row.to_vec());
+        });
+        rows
+    }
+
+    /// Collect triejoin results end-to-end, in descent order.
     fn triejoin_collect(
         variable_ordering: Vec<usize>, predicate_variables: Vec<Vec<usize>>,
         relations: Vec<&TreeTrie>,
     ) -> Vec<Vec<usize>> {
         let iters: Vec<_> = relations.iter().map(|r| r.trie_iter()).collect();
-        LeapfrogTriejoinIter::new(&variable_ordering, &predicate_variables, iters)
-            .into_iter()
-            .collect()
+        descents(LeapfrogTriejoinIter::new(
+            &variable_ordering,
+            &predicate_variables,
+            iters,
+        ))
     }
 
     // -- Original manual-stepping tests --
@@ -353,12 +341,12 @@ mod tests {
         assert!(triejoin_iter.at_end());
         triejoin_iter.triejoin_up();
         assert!(triejoin_iter.at_end());
-        let res = triejoin_iter.into_iter().collect::<Vec<_>>();
+        let res = descents(triejoin_iter);
         assert_eq!(res, vec![vec![1], vec![2], vec![3]]);
     }
 
     /// The triangle `R(a, b), S(b, c), T(a, c)` stepped by hand, as
-    /// `TrieIteratorWrapper` steps it: each `triejoin_open` binds one more
+    /// `enumerate` steps it: each `triejoin_open` binds one more
     /// variable, and on the way back each depth is exhausted before it is
     /// left. `T` participates at depths 1 and 3 but not 2.
     #[test]
@@ -580,10 +568,11 @@ mod tests {
         let s = ColumnTrie::from_tuples(2.into(), vec![vec![2, 4], vec![3, 5]]);
         let r_iter = r.trie_iter();
         let s_iter = s.trie_iter();
-        let result: Vec<Vec<usize>> =
-            LeapfrogTriejoinIter::new(&[0, 1, 2], &[vec![0, 1], vec![1, 2]], vec![r_iter, s_iter])
-                .into_iter()
-                .collect();
+        let result = descents(LeapfrogTriejoinIter::new(
+            &[0, 1, 2],
+            &[vec![0, 1], vec![1, 2]],
+            vec![r_iter, s_iter],
+        ));
         assert_eq!(result, vec![vec![1, 2, 4], vec![1, 3, 5]]);
     }
 
@@ -802,7 +791,7 @@ mod tests {
         }
     }
 
-    /// Driven by its wrapper, the triejoin descends only from a key: every
+    /// Driven by `enumerate`, the triejoin descends only from a key: every
     /// participant of the depth it leaves holds the common key, and every
     /// other iterator still holds the key of its own last depth. So an index
     /// structure need not support `open` after `at_end`; it must support
@@ -825,9 +814,7 @@ mod tests {
                     depth: 0,
                 })
                 .collect();
-            LeapfrogTriejoinIter::new(&[0, 1, 2], atoms, iters)
-                .into_iter()
-                .count()
+            descents(LeapfrogTriejoinIter::new(&[0, 1, 2], atoms, iters)).len()
         };
         assert_eq!(count(&[vec![0, 1], vec![1, 2]], &[&chain, &chain]), 2);
         assert_eq!(

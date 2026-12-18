@@ -17,15 +17,24 @@ use kermit_iters::LinearIterator;
 /// indices in ring order, so the paper's `Iter[p]` is
 /// [`iter_at(p)`](Self::iter_at).
 ///
+/// # Participants
+///
+/// The join runs over the iterators `ring` names, its *participants*, which
+/// need not be all of `iterators`: [`set_participants`](Self::set_participants)
+/// names another set and moves no iterator. The triejoin uses it to run the
+/// paper's one leapfrog join per variable (§3.5) over iterators those joins
+/// share.
+///
 /// Call [`leapfrog_init`](Self::leapfrog_init) before any other operation,
 /// and only while `k >= 1`.
 pub(crate) struct LeapfrogJoinIter<IT>
 where
     IT: LinearIterator,
 {
-    /// The iterators being intersected, in the order they were given.
+    /// Every iterator the join may run over, in the order they were given.
     pub(crate) iterators: Vec<IT>,
-    /// Indices into `iterators`, in ring order (see [the ring](Self#the-ring)).
+    /// The participants: indices into `iterators`, in ring order (see
+    /// [the ring](Self#the-ring)).
     ring: Vec<usize>,
     /// The paper's ring position `p`: an index into `ring`.
     p: usize,
@@ -35,7 +44,8 @@ impl<IT> LeapfrogJoinIter<IT>
 where
     IT: LinearIterator,
 {
-    /// Creates a new leapfrog join over the given sorted iterators.
+    /// Creates a new leapfrog join over the given sorted iterators, all of
+    /// them participants.
     pub(crate) fn new(iterators: Vec<IT>) -> Self {
         LeapfrogJoinIter {
             ring: (0..iterators.len()).collect(),
@@ -44,27 +54,19 @@ where
         }
     }
 
-    /// Refills a drained join with a new set of sorted iterators, leaving it
-    /// as [`new`](Self::new) would but in the existing buffers: once
-    /// `iterators` and `ring` have grown to the widest set they will hold, a
-    /// refill allocates nothing. The triejoin refills on every depth change
-    /// rather than building a new join (issue #83).
-    ///
-    /// The caller must already have taken every previous iterator out of
-    /// `iterators`.
-    pub(crate) fn refill(&mut self, iterators: impl IntoIterator<Item = IT>) {
-        debug_assert!(
-            self.iterators.is_empty(),
-            "refill needs the previous iterators drained first"
-        );
-        self.iterators.extend(iterators);
+    /// Makes the iterators at `participants` (indices into `iterators`) the
+    /// ones the join runs over, leaving it as [`new`](Self::new) over just
+    /// those would: the ring in the order given and `p = 0`. No iterator
+    /// moves, and `ring` keeps its buffer, so once it has grown to the widest
+    /// set this allocates nothing (issue #83).
+    pub(crate) fn set_participants(&mut self, participants: &[usize]) {
         self.ring.clear();
-        self.ring.extend(0..self.iterators.len());
+        self.ring.extend_from_slice(participants);
         self.p = 0;
     }
 
-    /// Returns the number of iterators being joined.
-    pub(crate) fn k(&self) -> usize { self.iterators.len() }
+    /// Returns the number of iterators being joined: the participants.
+    pub(crate) fn k(&self) -> usize { self.ring.len() }
 
     /// The iterator at ring position `i`: the paper's `Iter[i]`.
     fn iter_at(&self, i: usize) -> &IT { &self.iterators[self.ring[i]] }
@@ -76,14 +78,15 @@ where
     /// (the iterator at `p` is then the one that ran off its end).
     pub(crate) fn key(&self) -> Option<usize> { self.iter_at(self.p).key() }
 
-    /// Returns `true` once any iterator has run off its end: no further
+    /// Returns `true` once any participant has run off its end: no further
     /// common key exists. The paper keeps this as a flag; it is derived here.
-    pub(crate) fn at_end(&self) -> bool { self.iterators.iter().any(LinearIterator::at_end) }
+    pub(crate) fn at_end(&self) -> bool { self.ring.iter().any(|&i| self.iterators[i].at_end()) }
 
     /// Algorithm 1, `leapfrog-init`: sorts the ring by current key and finds
     /// the first common key. Returns whether one exists.
     pub(crate) fn leapfrog_init(&mut self) -> bool {
-        for iter in &mut self.iterators {
+        for &i in &self.ring {
+            let iter = &mut self.iterators[i];
             // The paper's iterators are always positioned on a key, as a trie
             // iterator is after `open`. A fresh `LinearIterator` sits before
             // its first key instead, so step it there first.
@@ -96,62 +99,73 @@ where
         }
         self.ring.sort_unstable_by_key(|&i| self.iterators[i].key());
         self.p = 0;
-        self.leapfrog_search()
+        // The ring is sorted and no iterator is at its end, so the last one
+        // holds the greatest key.
+        let max_key = self.iter_at(self.k() - 1).key().unwrap();
+        self.leapfrog_search(max_key).is_some()
     }
 
     /// Algorithm 2, `leapfrog-search`: from a sorted ring, seeks the
     /// iterator with the least key to the greatest key until all agree.
-    /// Returns whether they do; `false` means one ran off its end.
+    /// Returns the key they agree on, or `None` if one ran off its end.
+    ///
+    /// `max_key` is the paper's `x′`, the greatest key: that of the iterator
+    /// before `p` in the ring. The paper reads it from that iterator on
+    /// entry. Every caller here has just moved that iterator and holds its
+    /// key, so the key is handed in, and the common key is handed back:
+    /// re-reading both through `key()` on every step of the join's innermost
+    /// loop cost about a tenth of the join time.
     ///
     /// Each pass that does not return moves `iter_at(p)` strictly forward,
     /// since its least key differs from the greatest, and makes it the new
     /// greatest. So the ring stays sorted from the next `p`, and the loop
     /// ends within as many seeks as the iterators have keys.
-    fn leapfrog_search(&mut self) -> bool {
-        let k = self.k();
-        // No iterator is at its end on entry, so every key is `Some`.
-        let mut max_key = self.iter_at((self.p + k - 1) % k).key().unwrap();
+    fn leapfrog_search(&mut self, mut max_key: usize) -> Option<usize> {
         loop {
+            // No iterator is at its end here, so the key is `Some`.
             let least_key = self.iter_at(self.p).key().unwrap();
             if least_key == max_key {
-                return true; // every iterator is at the same key
+                return Some(max_key); // every iterator is at the same key
             }
             let iter = self.iter_at_mut(self.p);
-            iter.seek(max_key);
-            if iter.at_end() {
-                return false;
+            // `seek` returns whether it landed on a key: `false` is the
+            // paper's `atEnd`.
+            if !iter.seek(max_key) {
+                return None;
             }
             max_key = iter.key().unwrap();
-            self.p = (self.p + 1) % k;
+            self.advance_p();
+        }
+    }
+
+    /// The paper's `p := p + 1 mod k`. A compare rather than a division,
+    /// since it runs once for every key the join visits.
+    fn advance_p(&mut self) {
+        self.p += 1;
+        if self.p == self.k() {
+            self.p = 0;
         }
     }
 
     /// Algorithm 3, `leapfrog-next`: moves to the next common key and
     /// returns it, or `None` if there is none.
     pub(crate) fn leapfrog_next(&mut self) -> Option<usize> {
-        let iter = self.iter_at_mut(self.p);
-        iter.next();
-        if iter.at_end() {
-            return None;
-        }
-        self.p = (self.p + 1) % self.k();
-        if self.leapfrog_search() {
-            self.key()
-        } else {
-            None
-        }
+        // `None` here is the paper's `atEnd`: the iterator ran off its end.
+        let key = self.iter_at_mut(self.p).next()?;
+        self.advance_p();
+        self.leapfrog_search(key)
     }
 
     /// Algorithm 4, `leapfrog-seek`: moves to the least common key
     /// `≥ seek_key`. Returns whether one exists.
     pub(crate) fn leapfrog_seek(&mut self, seek_key: usize) -> bool {
         let iter = self.iter_at_mut(self.p);
-        iter.seek(seek_key);
-        if iter.at_end() {
+        if !iter.seek(seek_key) {
             return false;
         }
-        self.p = (self.p + 1) % self.k();
-        self.leapfrog_search()
+        let key = iter.key().unwrap();
+        self.advance_p();
+        self.leapfrog_search(key).is_some()
     }
 }
 
@@ -287,28 +301,38 @@ mod tests {
         assert_eq!(join_iter.leapfrog_next(), Some(501));
     }
 
-    /// The triejoin steps a refilled join without calling `leapfrog_init`
-    /// after `triejoin_up`, so `refill` must reset the ring position as well
-    /// as rebuild the ring for the new iterator count.
+    /// The triejoin names new participants on every depth change, and after
+    /// `triejoin_up` steps the join without calling `leapfrog_init`. So
+    /// `set_participants` must reset the ring position as well as the ring,
+    /// and the join must then run over the named iterators only.
     #[test]
-    fn test_leapfrog_join_iter_refill_behaves_like_new() {
+    fn test_leapfrog_join_iter_set_participants_behaves_like_new() {
         let v1: Vec<usize> = vec![1, 2, 3, 5];
         let v2: Vec<usize> = vec![2, 4, 5, 6];
         let v3: Vec<usize> = vec![2, 7];
 
-        let mut join_iter = LeapfrogJoinIter::new(vec![v1.linear_iter(), v2.linear_iter()]);
+        let mut join_iter =
+            LeapfrogJoinIter::new(vec![v1.linear_iter(), v2.linear_iter(), v3.linear_iter()]);
+        join_iter.set_participants(&[0, 1]);
+        assert_eq!(join_iter.k(), 2);
         assert!(join_iter.leapfrog_init());
         assert_eq!(join_iter.key(), Some(2));
         assert_ne!(join_iter.p, 0, "the used join should sit mid-ring");
-        join_iter.iterators.clear();
+        // A join still over all three would not report the 5 that only `v1`
+        // and `v2` share.
+        assert_eq!(join_iter.leapfrog_next(), Some(5));
+        assert_eq!(join_iter.leapfrog_next(), None);
+        assert!(join_iter.at_end());
 
-        join_iter.refill([v1.linear_iter(), v2.linear_iter(), v3.linear_iter()]);
-        assert_eq!(join_iter.ring, vec![0, 1, 2]);
+        join_iter.set_participants(&[2]);
+        assert_eq!(join_iter.ring, vec![2]);
         assert_eq!(join_iter.p, 0);
-        // A ring left over two iterators would also report the 5 that only
-        // `v1` and `v2` share.
+        // `v3` was never moved, so it is not at its end although the join
+        // over the other two was.
+        assert!(!join_iter.at_end());
         assert!(join_iter.leapfrog_init());
         assert_eq!(join_iter.key(), Some(2));
+        assert_eq!(join_iter.leapfrog_next(), Some(7));
         assert_eq!(join_iter.leapfrog_next(), None);
     }
 

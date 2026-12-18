@@ -350,7 +350,7 @@ At depth 0 (variable A): R and T participate
 At depth 1 (variable B): R and S participate
 At depth 2 (variable C): S and T participate
 
-Note one documented deviation from the paper: Veldhuizen keeps one persistent leapfrog per level over freely-aliased iterator arrays. Safe Rust cannot alias owned iterators across levels, so `LeapfrogTriejoinIter` instead *moves* iterators between an idle pool and the inner `LeapfrogJoinIter` on every depth change. Observable semantics are preserved; the cost is a drain/refill per `open`/`up`, which moves iterators but allocates nothing, because the one inner leapfrog is refilled in place (#83). The rationale is recorded in the module docs of `kermit-algos/src/sorted/leapfrog_triejoin.rs`.
+Veldhuizen keeps one leapfrog join per variable, each over pointers to the iterators that carry it. `LeapfrogTriejoinIter` keeps the iterators once, in its one inner `LeapfrogJoinIter`, and a list of iterator slots per depth: a depth change names the new depth's participants and moves no iterator. One join serves every depth because a leapfrog join carries nothing across a depth change. The rationale is recorded in the docs of `kermit-algos/src/sorted/leapfrog_triejoin.rs` and in `docs/algorithms/leapfrog-triejoin.md`.
 
 ### Hash Triejoin
 
@@ -362,7 +362,7 @@ Note one documented deviation from the paper: Veldhuizen keeps one persistent le
 4. **Emit**: at the leaf, cross-product the participating tuple chains (one `LeafCursor` per chain, an odometer whose overflow resets a cursor and carries), then **verify shared variables against the real tuple values** — hashing can produce false positives at any inner level, so equality must be re-checked before a tuple is emitted.
 5. **Ascend**: `up` exactly as many times as the descent opened, including on partial-open failure.
 
-All three algorithms stream. `JoinAlgo::join_for_each` passes each result tuple to a caller-supplied sink as a borrowed slice, so none of them materialises its result: LFTJ reorders each tuple that `TrieIteratorWrapper::advance` lends into one scratch row, HashTriejoin's leaf cross product writes into scratch buffers allocated once per join, and `BinaryHashJoin`'s recursion writes into scratch rows allocated once per join. `join_for_each` is the trait's only method: a caller that needs the rows collects them with a sink that pushes into a flat `Tuples` batch, and the benchmarks time it with a counting sink (issue #65).
+All three algorithms stream. `JoinAlgo::join_for_each` passes each result tuple to a caller-supplied sink as a borrowed slice, so none of them materialises its result: LFTJ's `enumerate` writes each key it binds to its variable's column of one scratch row, HashTriejoin's leaf cross product writes into scratch buffers allocated once per join, and `BinaryHashJoin`'s recursion writes into scratch rows allocated once per join. `join_for_each` is the trait's only method: a caller that needs the rows collects them with a sink that pushes into a flat `Tuples` batch, and the benchmarks time it with a counting sink (issue #65).
 
 ### Binary Hash Join
 
