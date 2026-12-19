@@ -1,24 +1,34 @@
 //! DuckDB, run in-process through the `duckdb` crate (feature `engine-duckdb`).
 //!
-//! DuckDB answers the executed query as SQL (see [`sql`](super::sql)) over one
-//! temporary table per index spec, and sits in kermit's phases like this:
+//! DuckDB answers the executed query as one SQL statement (see
+//! [`sql`](super::sql)) over the relations it loaded, each index spec an
+//! inlined subquery, and sits in kermit's phases like this:
 //! - `load` (untimed): an in-memory database with `PRAGMA threads`, a memory
 //!   limit and a private spill directory on disk ([`default_spill_parent`]).
 //!   Each relation an index reads is appended from the catalog as `UBIGINT`
-//!   columns.
-//! - `build` (timed): one `CREATE TEMP TABLE` per spec, holding its filtered,
-//!   projected rows (one copy, and no index), then the join statement prepared.
+//!   columns. The join statement is then written and prepared, which is
+//!   DuckDB's planning, and left in the connection's statement cache.
+//! - `plan` (the `planning` metric): the same statement prepared afresh:
+//!   parsed, bound, optimised and turned into a physical plan. Nothing runs it.
+//! - `build` (timed): the prepared statement, taken from the cache. DuckDB
+//!   keeps no index, so nothing is copied and nothing is built.
 //! - `stream`: the prepared statement streamed as Arrow batches, whose rows are
-//!   counted. DuckDB builds its hash tables here.
+//!   counted. DuckDB filters each relation and builds its hash tables here.
 //! - `materialize`: the same statement, every batch copied into kermit
 //!   `Tuples`, then [`materialize_count`]; the count and the sorted batch are
 //!   both returned, so the batch is freed after the timer.
 //! - `space`: not reported, since DuckDB keeps no index.
 //!
 //! DuckDB's index work sits in `stream` while kermit's sits in `build`, so the
-//! two compare on `end_to_end`. The statement is prepared at the end of `build`
-//! (decision 11 of the design), so `iteration` never includes DuckDB's
-//! planning, and `build` and each `end_to_end` sample include it once.
+//! two compare on `end_to_end`, which holds no planning on either side: kermit
+//! plans in its untimed `prepare` and DuckDB in its untimed `load`. Each side's
+//! planning is the `planning` metric.
+//!
+//! A build takes the statement out of the cache and its drop puts it back, so
+//! the timed builds, which the measure layer runs one at a time, never plan. A
+//! second build made while another is alive finds the cache empty and prepares
+//! the statement again; it answers the same, and only costs that build the
+//! planning.
 //!
 //! A relation whose name differs from another's only in case would share a
 //! table with it, since DuckDB compares quoted identifiers without regard to
@@ -27,9 +37,7 @@
 use {
     super::{
         indexed_relations,
-        sql::{
-            column, create_spec_table, join_select, relation_table, relation_table_name, spec_table,
-        },
+        sql::{column, join_select, relation_table, relation_table_name},
         Capabilities, Engine, EngineError, EngineKind, Unsupported,
     },
     crate::db::{materialize_count, Catalog, Prepared},
@@ -39,11 +47,11 @@ use {
             array::{Array, UInt64Array},
             datatypes::{DataType, Field, Schema, SchemaRef},
         },
-        Connection, Statement,
+        CachedStatement, Connection, Statement,
     },
     kermit_ds::Tuples,
     std::{
-        cell::{Cell, RefCell},
+        cell::RefCell,
         fmt::Display,
         fs::{self, File},
         io,
@@ -244,58 +252,33 @@ fn remove_abandoned(parent: &Path) {
 }
 
 /// What [`DuckDb`]'s `load` leaves: an in-memory database holding the relations
-/// the query's indexes read.
+/// the query's indexes read, and the join statement, planned once and waiting
+/// in the connection's statement cache.
 pub struct DuckDbLoaded {
     connection: Connection,
-    /// The suffix of the next build's tables, so that builds of one load can
-    /// coexist.
-    builds: Cell<u64>,
+    /// The join statement ([`join_select`]), written once here so that no
+    /// timed step writes SQL.
+    join: String,
+    /// The executed query's variable count: the width of a row.
+    width: usize,
     version: String,
     /// Held for its `Drop` and never read. Declared last, so that the
     /// connection closes the database before the directory goes.
     _spill: SpillDirectory,
 }
 
-/// What one timed `build` leaves: the spec tables, dropped with it, and the
-/// prepared join statement.
+/// What one timed `build` leaves: the prepared join statement, out of the
+/// connection's statement cache, which its drop returns it to.
 pub struct DuckDbBuilt<'l> {
     /// `stream_arrow` needs `&mut Statement` and `Engine::stream` has `&Built`,
     /// so the statement is borrowed through a `RefCell`; nothing observable
-    /// changes between runs. Declared first, so that it drops before the tables
-    /// it reads.
-    statement: RefCell<Statement<'l>>,
+    /// changes between runs.
+    statement: RefCell<CachedStatement<'l>>,
     /// The schema `stream_arrow` decodes batches with: `width` `UInt64`
     /// columns.
     schema: SchemaRef,
     /// The executed query's variable count: the width of a row.
     width: usize,
-    /// Held for its `Drop` and never read: it drops the spec tables after the
-    /// statement.
-    _tables: Tables<'l>,
-}
-
-/// The spec tables of one build, dropped with it, even when the build fails
-/// half way.
-struct Tables<'l> {
-    connection: &'l Connection,
-    /// Quoted names, pushed before each `CREATE` so that a failed one is still
-    /// cleaned up.
-    names: Vec<String>,
-}
-
-impl Drop for Tables<'_> {
-    fn drop(&mut self) {
-        if self.names.is_empty() {
-            return;
-        }
-        let drops: Vec<String> = self
-            .names
-            .iter()
-            .map(|name| format!("DROP TABLE IF EXISTS {name};"))
-            .collect();
-        // A failure leaves the tables to the connection's own drop.
-        let _ = self.connection.execute_batch(&drops.join(" "));
-    }
 }
 
 /// An error of this engine, its message as written.
@@ -381,6 +364,8 @@ fn collect_rows(built: &DuckDbBuilt<'_>) -> Result<Tuples, EngineError> {
 impl Engine for DuckDb {
     type Built<'l> = DuckDbBuilt<'l>;
     type Loaded = DuckDbLoaded;
+    /// The statement of one fresh preparation, dropped after the timer.
+    type Planned<'l> = Statement<'l>;
     type Settings = DuckDbSettings;
 
     const CAPABILITIES: Capabilities = EngineKind::Duckdb.capabilities();
@@ -426,45 +411,52 @@ impl Engine for DuckDb {
                 row.get::<_, String>(0)
             })
             .map_err(|e| failed("reading the library version", e))?;
+        // DuckDB's planning, untimed as kermit's `prepare` is: after the
+        // relations are loaded, so that the optimiser has their statistics.
+        // Dropping the statement leaves it in the connection's cache, where
+        // every build finds it.
+        let join = join_select(prepared);
+        connection
+            .prepare_cached(&join)
+            .map_err(|e| failed("preparing the join", e))?;
         Ok(DuckDbLoaded {
             connection,
-            builds: Cell::new(0),
+            join,
+            width: prepared.assignment_width(),
             version,
             _spill: spill,
         })
     }
 
+    /// One fresh preparation of the join statement: DuckDB parses, binds,
+    /// optimises and makes the physical plan. It goes past the statement cache,
+    /// so every call plans in full.
+    fn plan<'l>(loaded: &'l DuckDbLoaded) -> Result<Statement<'l>, EngineError>
+    where
+        Self: 'l,
+    {
+        loaded
+            .connection
+            .prepare(&loaded.join)
+            .map_err(|e| failed("planning the join", e))
+    }
+
+    /// Takes the statement `load` prepared out of the connection's cache.
+    /// DuckDB keeps no index, so there is nothing else to build.
     fn build<'l>(
-        loaded: &'l DuckDbLoaded, prepared: &Prepared,
+        loaded: &'l DuckDbLoaded, _prepared: &Prepared,
     ) -> Result<DuckDbBuilt<'l>, EngineError>
     where
         Self: 'l,
     {
-        let build = loaded.builds.get();
-        loaded.builds.set(build + 1);
-        let mut tables = Tables {
-            connection: &loaded.connection,
-            names: Vec::new(),
-        };
-        for (index, spec) in prepared.indexes().iter().enumerate() {
-            tables.names.push(spec_table(index, build));
-            loaded
-                .connection
-                .execute_batch(&create_spec_table(spec, index, build))
-                .map_err(|e| failed(&format!("building the table of index #{index}"), e))?;
-        }
-        // The last step of the build (decision 11): `stream` then never
-        // includes planning.
         let statement = loaded
             .connection
-            .prepare(&join_select(prepared, build))
+            .prepare_cached(&loaded.join)
             .map_err(|e| failed("preparing the join", e))?;
-        let width = prepared.assignment_width();
         Ok(DuckDbBuilt {
             statement: RefCell::new(statement),
-            schema: result_schema(width),
-            width,
-            _tables: tables,
+            schema: result_schema(loaded.width),
+            width: loaded.width,
         })
     }
 
@@ -559,16 +551,21 @@ mod tests {
             .expect("a setting")
     }
 
-    /// How many spec tables the connection holds.
-    fn spec_tables(loaded: &DuckDbLoaded) -> i64 {
-        loaded
+    /// The tables and views the connection holds, temporary ones included, by
+    /// name.
+    fn tables_and_views(loaded: &DuckDbLoaded) -> Vec<String> {
+        let mut statement = loaded
             .connection
-            .query_row(
-                "SELECT count(*) FROM duckdb_tables() WHERE table_name LIKE 'idx%'",
-                [],
-                |row| row.get::<_, i64>(0),
+            .prepare(
+                "SELECT table_name FROM duckdb_tables() UNION ALL SELECT view_name FROM \
+                 duckdb_views() WHERE NOT internal ORDER BY 1",
             )
-            .expect("a count")
+            .expect("a catalog query");
+        statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .expect("the catalog's names")
+            .map(|name| name.expect("a name"))
+            .collect()
     }
 
     #[test]
@@ -869,22 +866,102 @@ mod tests {
         );
     }
 
+    /// A build copies no relation: the loaded relations are the only tables
+    /// the connection ever holds, before a build, during one and after it.
     #[test]
-    fn builds_of_one_load_coexist_and_a_dropped_build_takes_its_tables_with_it() {
+    fn a_build_copies_nothing_and_leaves_only_the_loaded_relations() {
+        let catalog = catalog(vec![
+            ("r", 2, vec![vec![1, 5], vec![2, 6], vec![3, 5]]),
+            ("s", 2, vec![vec![5, 7]]),
+        ]);
+        let prepared = prepared(&catalog, "Q(X, Z) :- r(X, Y), s(Y, Z), r(X, c5).");
+        assert_eq!(prepared.indexes().len(), 3, "one spec is filtered");
+        let loaded = load(&catalog, &prepared);
+        let relations = vec!["rel_r".to_string(), "rel_s".to_string()];
+        assert_eq!(tables_and_views(&loaded), relations);
+        let built = DuckDb::build(&loaded, &prepared).expect("DuckDB builds");
+        assert_eq!(tables_and_views(&loaded), relations);
+        assert_eq!(DuckDb::stream(&built).expect("streams"), 2);
+        assert_eq!(tables_and_views(&loaded), relations);
+        drop(built);
+        assert_eq!(tables_and_views(&loaded), relations);
+    }
+
+    /// The filter of a spec is applied inside the join: the rows are those of
+    /// the nested-loop answer, bag semantics kept.
+    #[test]
+    fn an_inlined_filter_and_a_reordered_spec_answer_as_the_copies_did() {
+        let catalog = catalog(vec![
+            ("r", 3, vec![
+                vec![1, 2, 42],
+                vec![3, 4, 42],
+                vec![5, 6, 7],
+                vec![1, 2, 42],
+            ]),
+            ("s", 2, vec![vec![1, 9], vec![3, 9], vec![5, 9]]),
+        ]);
+        let prepared = prepared(&catalog, "Q(X, Y, Z) :- r(Y, X, c42), s(Y, Z).");
+        let loaded = load(&catalog, &prepared);
+        let built = DuckDb::build(&loaded, &prepared).expect("DuckDB builds");
+        let mut rows = DuckDb::rows(&built).expect("returns rows");
+        rows.sort();
+        assert_eq!(rows, vec![vec![2, 1, 9], vec![2, 1, 9], vec![4, 3, 9]]);
+        assert_eq!(DuckDb::stream(&built).expect("streams"), 3);
+    }
+
+    /// `plan` prepares the statement afresh each time and leaves the cached
+    /// one, and every build, as they were.
+    #[test]
+    fn planning_again_leaves_the_builds_statement_alone() {
         let catalog = graph();
         let prepared = prepared(&catalog, TRIANGLE);
         let loaded = load(&catalog, &prepared);
-        assert_eq!(spec_tables(&loaded), 0, "loading builds no spec table");
+        let first = DuckDb::plan(&loaded).expect("DuckDB plans");
+        let second = DuckDb::plan(&loaded).expect("DuckDB plans again");
+        let built = DuckDb::build(&loaded, &prepared).expect("DuckDB builds");
+        assert_eq!(DuckDb::stream(&built).expect("streams"), 2);
+        drop((first, second));
+        assert_eq!(DuckDb::stream(&built).expect("streams again"), 2);
+    }
+
+    /// A build's drop returns the statement to the cache for the next build.
+    /// Two builds alive at once still both answer: the second prepares its own.
+    #[test]
+    fn builds_of_one_load_run_one_after_another_and_side_by_side() {
+        let catalog = graph();
+        let prepared = prepared(&catalog, TRIANGLE);
+        let loaded = load(&catalog, &prepared);
+        for _ in 0..3 {
+            let built = DuckDb::build(&loaded, &prepared).expect("DuckDB builds");
+            assert_eq!(DuckDb::stream(&built).expect("streams"), 2);
+        }
         let first = DuckDb::build(&loaded, &prepared).expect("DuckDB builds");
         let second = DuckDb::build(&loaded, &prepared).expect("DuckDB builds again");
-        assert_eq!(spec_tables(&loaded), 2);
+        assert_eq!(DuckDb::stream(&first).expect("the first build runs"), 2);
         drop(first);
-        assert_eq!(spec_tables(&loaded), 1);
         assert_eq!(
             DuckDb::stream(&second).expect("the second build still runs"),
             2
         );
-        drop(second);
-        assert_eq!(spec_tables(&loaded), 0);
+    }
+
+    /// The load writes the join statement once, and a planning that DuckDB
+    /// refuses (here the relation's table is gone) is this engine's error.
+    #[test]
+    fn the_load_writes_the_statement_and_a_refused_planning_is_an_engine_error() {
+        let catalog = graph();
+        let prepared = prepared(&catalog, TRIANGLE);
+        let loaded = load(&catalog, &prepared);
+        assert!(loaded.join.starts_with("SELECT "), "{}", loaded.join);
+        assert_eq!(loaded.width, 3);
+        loaded
+            .connection
+            .execute_batch(r#"DROP TABLE "rel_e""#)
+            .expect("the table drops");
+        let Err(error) = DuckDb::plan(&loaded) else {
+            panic!("planning over a dropped table must fail");
+        };
+        assert_eq!(error.engine, "duckdb");
+        assert!(error.message.contains("planning the join"), "{error}");
     }
 }

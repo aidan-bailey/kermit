@@ -21,15 +21,19 @@ use {
     std::{collections::BTreeMap, fs, io, path::Path},
 };
 
-/// `bench ds` measures one relation, which has no join to materialize: it
-/// refuses the `materialize` metric before anything is read.
+/// `bench ds` measures one relation, which has no join to materialize and no
+/// query to plan: it refuses the `materialize` and `planning` metrics before
+/// anything is read.
 ///
 /// # Errors
 ///
-/// If `metrics` contains [`Metric::Materialize`].
-pub(crate) fn refuse_materialize(metrics: &[Metric]) -> anyhow::Result<()> {
+/// If `metrics` contains [`Metric::Materialize`] or [`Metric::Planning`].
+pub(crate) fn refuse_query_metrics(metrics: &[Metric]) -> anyhow::Result<()> {
     if metrics.contains(&Metric::Materialize) {
         anyhow::bail!("bench ds has no join, so it cannot measure materialize");
+    }
+    if metrics.contains(&Metric::Planning) {
+        anyhow::bail!("bench ds has no query, so it cannot measure planning");
     }
     Ok(())
 }
@@ -217,15 +221,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bench_ds_refuses_the_materialize_metric_and_only_that() {
-        let message = refuse_materialize(&[Metric::Build, Metric::Materialize])
+    fn bench_ds_refuses_the_metrics_that_need_a_query_and_only_those() {
+        let message = refuse_query_metrics(&[Metric::Build, Metric::Materialize])
             .unwrap_err()
             .to_string();
         assert_eq!(
             message,
             "bench ds has no join, so it cannot measure materialize"
         );
-        refuse_materialize(&[
+        let message = refuse_query_metrics(&[Metric::Build, Metric::Planning])
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            message,
+            "bench ds has no query, so it cannot measure planning"
+        );
+        refuse_query_metrics(&[
             Metric::Build,
             Metric::Iteration,
             Metric::Space,

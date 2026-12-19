@@ -1,8 +1,9 @@
 //! One query over a [`Catalog`], in three steps. `prepare` runs once and is not
 //! timed: it validates the query, gives each body atom an access, plans over
-//! the accesses and decides which indexes the plan reads. `build` and `execute`
-//! are what a benchmark times: `build` copies each index out of the catalog's
-//! flat tuples, and `execute` joins them.
+//! the accesses and decides which indexes the plan reads (`plan_query`, which
+//! the `planning` metric times on its own), then counts each index's rows.
+//! `build` and `execute` are what a benchmark times: `build` copies each index
+//! out of the catalog's flat tuples, and `execute` joins them.
 
 use {
     super::{validate_query, Catalog, JoinError},
@@ -136,8 +137,24 @@ impl Prepared {
     }
 }
 
-/// Validates `query` against `catalog` and plans it: the untimed part of
-/// running a query.
+/// A query planned over a [`Catalog`]: everything [`prepare`] decides, before
+/// it counts each index's rows for the report. [`plan_query`] makes one and
+/// only [`prepare`] reads it, so it has no accessors: a caller that wants to
+/// build or execute goes through [`prepare`].
+#[derive(Clone, Debug)]
+pub struct PlannedQuery {
+    executed: ExecutedQuery,
+    indexes: Vec<IndexSpec>,
+    checks: Vec<Access>,
+    head_len: usize,
+    assignment_width: usize,
+    levels: TrieLevels,
+}
+
+/// Validates `query` against `catalog` and plans it: [`prepare`] without the
+/// count of each index's rows, which only the report reads. It is what the
+/// `planning` metric times, so that the metric holds the planner's work and
+/// none of the report's.
 ///
 /// The steps, in order: [`validate_query`]; rewrite each `_` into a fresh
 /// variable; extract one access per body atom; refuse a planner that reads more
@@ -160,9 +177,9 @@ impl Prepared {
 /// The [`JoinError`] [`validate_query`] would return, or
 /// [`JoinError::MissingStatistics`] when `planner` reads statistics the catalog
 /// does not hold; in both cases nothing has been planned.
-pub fn prepare(
+pub fn plan_query(
     catalog: &Catalog, query: &JoinQuery, planner: &Planner, levels: TrieLevels,
-) -> Result<Prepared, JoinError> {
+) -> Result<PlannedQuery, JoinError> {
     validate_query(query, catalog)?;
 
     let rewritten = rewrite_placeholders(query.clone());
@@ -202,26 +219,56 @@ pub fn prepare(
         | _ => plan_indexes(&access_query, &ordering, levels),
     };
 
+    let assignment_width = canonical_names(executed.query()).len();
+
+    Ok(PlannedQuery {
+        executed,
+        indexes,
+        checks: access_query.checks,
+        head_len: query.head.terms.len(),
+        assignment_width,
+        levels,
+    })
+}
+
+/// Validates `query` against `catalog` and plans it ([`plan_query`], whose
+/// steps and `levels` these are), then counts the rows each index's view
+/// admits: the untimed part of running a query.
+///
+/// # Errors
+///
+/// Those of [`plan_query`]; nothing has been planned or counted.
+pub fn prepare(
+    catalog: &Catalog, query: &JoinQuery, planner: &Planner, levels: TrieLevels,
+) -> Result<Prepared, JoinError> {
+    let PlannedQuery {
+        executed,
+        indexes,
+        checks,
+        head_len,
+        assignment_width,
+        levels,
+    } = plan_query(catalog, query, planner, levels)?;
+
     // Counted here, untimed, for the report's `index_rows`, so reporting adds
     // no scan to the timed build. (A filtered build still counts before it
     // copies, by design: `TupleView::materialize` sizes its copy exactly.)
     // This is a pass of its own over each index's view: `access_statistics`
     // counted per access, before identical specs were merged, and scanned
     // only the filtered ones and only for the planner, so none of its counts
-    // are reused.
+    // are reused. It is the one step of `prepare` that is not planning, which
+    // is why `plan_query` stops before it.
     let index_rows: Vec<usize> = indexes
         .iter()
         .map(|spec| spec.view(tuples_of(catalog, &spec.relation)).count())
         .collect();
 
-    let assignment_width = canonical_names(executed.query()).len();
-
     Ok(Prepared {
         executed,
         indexes,
         index_rows,
-        checks: access_query.checks,
-        head_len: query.head.terms.len(),
+        checks,
+        head_len,
         assignment_width,
         levels,
     })
@@ -566,6 +613,50 @@ mod tests {
             columns,
             levels,
         }
+    }
+
+    /// `plan_query` decides everything `prepare` does: the executed query, the
+    /// index specs, the checks and the widths, under each level policy. Only
+    /// the row counts are `prepare`'s own.
+    #[test]
+    fn plan_query_decides_what_prepare_does_and_counts_no_row() {
+        let c = catalog(vec![
+            ("p", 2, vec![vec![1, 10], vec![2, 20], vec![3, 10]]),
+            ("q", 2, vec![vec![10, 7], vec![20, 8]]),
+            ("s", 1, vec![vec![5]]),
+        ]);
+        let query = parse("Q(X, Z) :- p(X, Y), q(Y, Z), p(X, c10), s(c5).");
+        for levels in [TrieLevels::All, TrieLevels::JoinKeys, TrieLevels::ProbeKeys] {
+            let planned = plan_query(&c, &query, &lexicographic(), levels).expect("a valid query");
+            let prepared = prepare(&c, &query, &lexicographic(), levels).expect("a valid query");
+            assert_eq!(
+                planned.executed.query().to_string(),
+                prepared.query().to_string()
+            );
+            assert_eq!(
+                planned.executed.plan().variable_ordering,
+                prepared.plan().variable_ordering
+            );
+            assert_eq!(planned.indexes, prepared.indexes());
+            assert_eq!(planned.checks.len(), prepared.checks().len());
+            assert_eq!(planned.head_len, prepared.head_len());
+            assert_eq!(planned.assignment_width, prepared.assignment_width());
+            assert_eq!(planned.levels, prepared.trie_levels());
+            // The filtered index admits two of `p`'s three rows.
+            assert_eq!(prepared.index_rows().len(), prepared.indexes().len());
+            assert!(prepared.index_rows().contains(&2));
+        }
+    }
+
+    /// A query `prepare` refuses is refused by `plan_query`, with the same
+    /// error.
+    #[test]
+    fn plan_query_refuses_what_prepare_refuses() {
+        let c = catalog(vec![("p", 2, vec![vec![1, 10]])]);
+        let query = parse("Q(X) :- missing(X).");
+        let planned = plan_query(&c, &query, &lexicographic(), TrieLevels::All).unwrap_err();
+        let prepared = prepare(&c, &query, &lexicographic(), TrieLevels::All).unwrap_err();
+        assert_eq!(planned.to_string(), prepared.to_string());
     }
 
     #[test]

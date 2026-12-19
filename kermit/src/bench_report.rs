@@ -134,7 +134,14 @@ pub fn format_bytes(n: u64) -> String {
 /// `materialize` function. No metric changes what it measures, so v7 and v8
 /// reports load together; the bump is for a reader that expects every run
 /// report to carry `data_structure` and `algorithm`.
-pub const REPORT_SCHEMA_VERSION: u32 = 8;
+/// 9: DuckDB's time metrics change what they measure: its join reads the
+/// loaded relations through inlined subqueries, so `build` copies no index's
+/// rows and prepares no statement (it was one copy per index and DuckDB's
+/// planning), `iteration` applies each index's filter itself, and `end_to_end`
+/// is their sum. The opt-in `planning` function is new, on kermit's cells and
+/// DuckDB, and a probe records it as a single-run value. No metric of a kermit
+/// or Nemo row changes, so those rows load with v8's.
+pub const REPORT_SCHEMA_VERSION: u32 = 9;
 
 /// Which `bench` subcommand produced the report. Serialised as a lower-case
 /// string (`"join"`, `"ds"`, `"run"`).
@@ -464,7 +471,7 @@ mod tests {
         write_json_report(&mut buf, std::slice::from_ref(&report)).unwrap();
         let json: serde_json::Value = serde_json::from_slice(&buf).unwrap();
         assert!(json.is_array());
-        assert_eq!(json[0]["schema_version"], 8);
+        assert_eq!(json[0]["schema_version"], 9);
         assert_eq!(json[0]["values"], serde_json::json!([]));
         assert_eq!(json[0]["kind"], "ds");
         assert_eq!(json[0]["metadata"][0]["label"], "data structure");

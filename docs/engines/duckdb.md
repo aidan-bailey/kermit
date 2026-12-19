@@ -13,49 +13,76 @@ bounded sanity baseline against an established peer, not a head-to-head claim.
 
 | Phase | What DuckDB does | Timed | Notes |
 |---|---|---|---|
-| `load` | An in-memory database, `PRAGMA threads = N`, a private spill directory on disk, and one table `rel_<name>` (columns `c0…`, `UBIGINT`) per relation the query reads, appended from the catalog's flat tuples | no | Loaded once per query: the preflight's load is the one the describe step and every timed sample build from |
-| `build` | One `CREATE TEMP TABLE` per `IndexSpec`: the spec's filtered, projected rows from the relation table (one copy; no index exists). Then the join statement is prepared | yes | The preparation (planning, well under a millisecond on these queries) is the last step of `build`, so `iteration` excludes it and each `end_to_end` sample includes it once (decision 11) |
-| `iteration` | The prepared join over the spec tables, streamed as Arrow batches whose rows are counted | yes | DuckDB builds its hash tables here, inside the query |
+| `load` | An in-memory database, `PRAGMA threads = N`, a private spill directory on disk, and one table `rel_<name>` (columns `c0…`, `UBIGINT`) per relation the query reads, appended from the catalog's flat tuples. Then the join statement is written and prepared, which is DuckDB's planning, and left in the connection's statement cache | no | Loaded once per query: the preflight's load is the one the describe step and every timed sample build from. Planning is untimed here as kermit's `prepare` is |
+| `planning` | The join statement prepared afresh, past the cache: parsed, bound, optimised and turned into a physical plan. Nothing runs it | yes, opt-in | The counterpart of a kermit cell's `planning` (parse and `plan_query`). Median 0.44 ms on the thesis sweep's 275 shared queries, 1.1 ms on JOB, at most 15 ms; a ColumnTrie cell's own `planning` there has a median of 0.13 ms, and 0.57 ms on LUBM and WatDiv, where it scans relations for its statistics (dev host, single runs, 2026-12-19) |
+| `build` | The prepared statement, taken from the connection's cache | yes | DuckDB keeps no index, so it copies nothing and builds nothing: its `build` is a few microseconds (geometric mean 2.4 µs on the thesis sweep's queries, at most 22 µs). Up to report v8 it was one `CREATE TEMP TABLE` per `IndexSpec` and the preparation |
+| `iteration` | The prepared join over the loaded relations, each spec an inlined subquery, streamed as Arrow batches whose rows are counted | yes | DuckDB applies each spec's filter and builds its hash tables here, inside the query |
 | `materialize` | The same statement, each batch's columns copied into kermit `Tuples` (row-major), then the sort and distinct count that kermit's own cells use (`kermit::db::materialize_count`) | yes, opt-in | Every sample builds nothing new: `materialize_mutates` is false |
 | `space` | Not reported | | DuckDB keeps no index; its hash tables exist only inside a query. The note `{label} reports no space` is printed |
 
 Capabilities (`EngineKind::Duckdb.capabilities()`, which `DuckDb::CAPABILITIES` is): `name` is
-`"duckdb"`, `threaded` true, `streams` true, `keeps_duplicates` true, `materialize_mutates` false,
-`has_space` false.
+`"duckdb"`, `threaded` true, `streams` true, `plans` true, `keeps_duplicates` true,
+`materialize_mutates` false, `has_space` false.
+
+A build takes the statement out of the cache and its drop puts it back. The measure layer keeps one
+build alive at a time while it times `build` and `end_to_end`, so no timed build plans. A second
+build made while another is alive finds the cache empty and prepares the statement again: it
+answers the same, and that one build pays the planning.
 
 ## Translation
 
 The shared SQL translator (`kermit/src/engine/sql.rs`) reads the executed query and its specs, whose
 shape `extract_accesses` and `plan_indexes` guarantee: every atom names an index id, has one
-variable per column in index-column order, repeats no variable and holds no constant. Each spec `#k`
-becomes a table `idx_k_<build>` (`idx_k` followed by a per-build suffix); each atom becomes an alias
-`a{i}` over its spec's table, with column `c{j}` bound to the atom's `j`-th variable; every variable
-is selected once, at its first binding, in canonical order; every later binding is an equality with
-the first; an atom that shares no variable with the atoms before it joins by `CROSS JOIN`;
-identifiers are double-quoted. For the triangle under the plan `X, Y, Z`, where all three atoms read
-the merged spec `#0` (the suffix `7` is an example build number):
+variable per column in index-column order, repeats no variable and holds no constant. The whole
+query is one statement. Each spec `#k` is a subquery over its base relation (`spec_select`): the
+spec's columns under its `Filter` (constants as `c{c} = v`, equalities as `c{a} = c{b}`), each
+re-aliased to its position in the index. Each atom reads its spec's subquery under the alias
+`a{i}`, with column `c{j}` bound to the atom's `j`-th variable; every variable is selected once, at
+its first binding, in canonical order; every later binding is an equality with the first; an atom
+that shares no variable with the atoms before it joins by `CROSS JOIN`; identifiers are
+double-quoted. For the triangle under the plan `X, Y, Z`, where all three atoms read the merged
+spec `#0`, whose subquery is written once per atom:
 
 ```sql
 SELECT a0."c0" AS "X", a0."c1" AS "Y", a1."c1" AS "Z"
-FROM "idx_0_7" AS a0
-JOIN "idx_0_7" AS a1 ON a1."c0" = a0."c1"
-JOIN "idx_0_7" AS a2 ON a2."c0" = a0."c0" AND a2."c1" = a1."c1"
+FROM (SELECT "rel_e"."c0" AS "c0", "rel_e"."c1" AS "c1" FROM "rel_e") AS a0
+JOIN (SELECT "rel_e"."c0" AS "c0", "rel_e"."c1" AS "c1" FROM "rel_e") AS a1 ON a1."c0" = a0."c1"
+JOIN (SELECT "rel_e"."c0" AS "c0", "rel_e"."c1" AS "c1" FROM "rel_e") AS a2 ON a2."c0" = a0."c0" AND a2."c1" = a1."c1"
 ```
 
-A spec's build statement selects the spec's columns from the base relation under its `Filter`
-(constants as `c{c} = v`, equalities as `c{a} = c{b}`). For a ternary `r` read as `r(Y, X, c42)`
-under the plan `X, Y` (the suffix `5` is an example build number; each column is re-aliased to its
-position in the index):
+For a ternary `r` read as `r(Y, X, c42)` under the plan `X, Y`, the atom's subquery is:
 
 ```sql
-CREATE TEMP TABLE "idx_0_5" AS SELECT "rel_r"."c1" AS "c0", "rel_r"."c0" AS "c1" FROM "rel_r" WHERE "rel_r"."c2" = 42
+(SELECT "rel_r"."c1" AS "c0", "rel_r"."c0" AS "c1" FROM "rel_r" WHERE "rel_r"."c2" = 42) AS a0
 ```
+
+A spec is never copied into a table of its own. DuckDB needs no index, so a copy would be work
+only the driver asks for; inlined, the filter sits beside the join where DuckDB's optimiser can
+push it into the scan.
 
 ## Fairness caveats
 
 - **Compare DuckDB with kermit on `end_to_end` only.** DuckDB's index work (its hash tables) sits in
   its `iteration`, while kermit's sits in `build`, so only the sum is the same work. `kl.engines()`
   draws exactly that pair.
+- **`end_to_end` holds no planning on either side.** kermit plans in its untimed `prepare` and
+  DuckDB in its untimed `load`. For a time from the query's text to its answer, add each side's
+  `planning` to its `end_to_end`. A kermit cell's `planning` parses the Datalog text and runs
+  `plan_query`, which scans each filtered relation for the planner's statistics; DuckDB's parses
+  its SQL, binds, optimises and makes the physical plan. Neither includes writing the SQL, which is
+  the driver's work.
+- **DuckDB numbers from report v8 and earlier are not comparable with these.** Until v9 DuckDB's
+  timed `build` copied every index's rows into a temporary table and prepared the statement, which
+  a kermit cell's `end_to_end` never paid for planning and DuckDB never needed for its join. On
+  the thesis sweep's 275 shared queries that made DuckDB's `build` plus `iteration` 4.0 times what
+  it is now (geometric mean of the lowest of three single runs, dev host, 2026-12-19): 11.4 times
+  on JOB, 3.2 on LUBM, 3.0 on WatDiv, 2.7 on H2O, 1.6 on the Oxford graphs, and no different on
+  R-MAT and SNAP, whose queries read whole relations. KERMI-11 and KERMI-18 hold the measurement.
+- **DuckDB estimates what kermit counts.** kermit's planner reads exact row counts of each filtered
+  relation; DuckDB plans from its own table statistics and estimates each filter's selectivity.
+  The copies it joined up to v8 gave it exact counts too, so on a few queries the inlined join
+  runs a worse plan than the copied one did: 7 of the 275 queries were more than 10% slower
+  without the copy, the worst 2.3 times (WatDiv), against 246 that were more than 10% faster.
 - **DuckDB's `iteration` copies every result row once more than kermit's.** The streamed count
   converts each result chunk into Arrow arrays (`stream_arrow`), one copy per row and column, and
   then counts the rows; kermit's `iteration` counts rows it lends without copying. The cost grows
@@ -161,6 +188,9 @@ To move the pin:
 
 ## Acceptance probes (2026-11-02)
 
+These rows predate report v9: their `build` column is the old build (one copy per index and the
+statement's preparation) and their `iteration` ran over those copies.
+
 `bench probe <benchmark> [-q <query>] -i all -a all --engine duckdb,nemo --materialize` on one query
 of every benchmark family: three kermit cells and both engines; a probe verifies each cell's count
 against `expected` where the benchmark has one (watdiv and oxford have none), and the Cells agree
@@ -187,5 +217,5 @@ the cache), so the bag cells (`HashTrie` and DuckDB) count 7433 and the set cell
 - [`nemo.md`](nemo.md) and [`TEMPLATE.md`](TEMPLATE.md).
 - The design:
   [`docs/specs/2026-11-02-external-engines-design.md`](../specs/2026-11-02-external-engines-design.md).
-- The report schema's v8 axes:
+- The report schema's v8 axes and v9's change to DuckDB's metrics:
   [`docs/specs/bench-report-schema.md`](../specs/bench-report-schema.md).

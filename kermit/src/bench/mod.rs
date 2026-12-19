@@ -55,6 +55,14 @@ pub enum Metric {
     /// (`iteration`), and guarded by `--materialize-max-bytes`, since the
     /// result can dwarf memory. `bench ds` has no join and refuses it.
     Materialize,
+    /// Planning alone, from the query's text to what the join executes: a
+    /// kermit cell parses the query and runs `kermit::db::plan_query`
+    /// (`prepare` without the row count it takes for the report); an engine
+    /// that plans on its own (DuckDB) prepares its statement afresh. Opt-in:
+    /// `build`, `iteration` and `end_to_end` hold no planning on either side,
+    /// so this is the figure to add for a query-in, answer-out time. `bench ds`
+    /// has no query and refuses it.
+    Planning,
 }
 
 impl Metric {
@@ -65,11 +73,13 @@ impl Metric {
     /// Whether an engine with `capabilities` measures this metric: the one rule
     /// that an engine cell and the sweep, which plans engine cells without
     /// their types, both answer by. `iteration` and `end_to_end` need a
-    /// streamed join, and `space` an engine that reports it.
+    /// streamed join, `planning` an engine that plans on its own, and `space`
+    /// an engine that reports it.
     pub(crate) fn measured_by(self, capabilities: &Capabilities) -> bool {
         match self {
             | Metric::Build | Metric::Materialize => true,
             | Metric::Iteration | Metric::EndToEnd => capabilities.streams,
+            | Metric::Planning => capabilities.plans,
             | Metric::Space => capabilities.has_space,
         }
     }
@@ -142,5 +152,17 @@ mod tests {
             Metric::EndToEnd.to_possible_value().unwrap().get_name(),
             "end-to-end"
         );
+    }
+
+    #[test]
+    fn planning_is_a_timed_opt_in_metric_only_a_planning_engine_measures() {
+        use {clap::ValueEnum, kermit::engine::EngineKind};
+        assert!(Metric::Planning.is_timed());
+        assert_eq!(
+            Metric::Planning.to_possible_value().unwrap().get_name(),
+            "planning"
+        );
+        assert!(Metric::Planning.measured_by(&EngineKind::Duckdb.capabilities()));
+        assert!(!Metric::Planning.measured_by(&EngineKind::Nemo.capabilities()));
     }
 }

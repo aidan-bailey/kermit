@@ -13,7 +13,8 @@ use {
         BenchArgs,
     },
     criterion::{BatchSize, Criterion},
-    kermit::db::{materialize_count, Catalog, Indexes, Prepared},
+    kermit::db::{materialize_count, plan_query, Catalog, Indexes, PlannedQuery, Prepared},
+    kermit_algos::{JoinQuery, Planner},
     kermit_ds::{HeapSize, RelationHeader, TupleView, Tuples},
     std::{
         path::PathBuf,
@@ -27,6 +28,12 @@ pub(crate) trait Subject {
     /// What one build produces: a query's indexes, one relation, or an
     /// engine's loaded tables. It may borrow the subject.
     type Built<'s>
+    where
+        Self: 's;
+
+    /// What one [`plan`](Self::plan) produces, returned so that Criterion
+    /// frees it after the timer stops. `()` for a subject with no query.
+    type Planned<'s>
     where
         Self: 's;
 
@@ -70,6 +77,20 @@ pub(crate) trait Subject {
     /// `materialize`. `None` for a subject with no join
     /// ([`RelationSubject`]).
     fn materialize(&self, built: &Self::Built<'_>) -> Option<Materialized>;
+
+    /// One planning of the subject's query, from its text to what its join
+    /// executes: the timed body of `planning`. It reads no build and changes
+    /// nothing, and nothing reads what it returns. Only called for a cell that
+    /// supports the metric; `bench ds` refuses it.
+    fn plan(&self) -> Self::Planned<'_>;
+}
+
+/// The query a [`QuerySubject`] plans again for the `planning` metric: its text
+/// as the workload gives it, and a planner like the one that prepared it.
+#[derive(Clone, Copy)]
+pub(crate) struct QuerySource<'a> {
+    pub(crate) text: &'a str,
+    pub(crate) planner: &'a Planner,
 }
 
 /// What one [`Subject::materialize`] produced.
@@ -86,6 +107,19 @@ pub(crate) struct Materialized {
     pub(crate) kept: Option<Tuples>,
 }
 
+#[cfg(test)]
+impl QuerySource<'static> {
+    /// The source of `text` under a lexicographic planner, for tests. The
+    /// planner is leaked: a test's source lives as long as its process.
+    pub(crate) fn lexicographic(text: &'static str) -> Self {
+        let planner = Planner::new(Box::new(kermit_algos::LexicographicOptimiser));
+        Self {
+            text,
+            planner: Box::leak(Box::new(planner)),
+        }
+    }
+}
+
 /// A prepared query on one execution cell. A build is the query's indexes,
 /// each copied once out of the catalog's flat tuples, an exercise counts the
 /// join's rows, and a materialize keeps them.
@@ -93,11 +127,17 @@ pub(crate) struct QuerySubject<'a, F> {
     pub(crate) family: &'a F,
     pub(crate) catalog: &'a Catalog,
     pub(crate) prepared: &'a Prepared,
+    pub(crate) source: QuerySource<'a>,
 }
 
 impl<F: ExecutionFamily> Subject for QuerySubject<'_, F> {
     type Built<'s>
         = Indexes<F::Rel>
+    where
+        Self: 's;
+    /// The parsed query and its plan, both freed after the timer.
+    type Planned<'s>
+        = (JoinQuery, PlannedQuery)
     where
         Self: 's;
 
@@ -138,6 +178,31 @@ impl<F: ExecutionFamily> Subject for QuerySubject<'_, F> {
             kept: Some(sorted),
         })
     }
+
+    /// The query parsed from its text and planned under this cell's trie-level
+    /// policy (`kermit::db::plan_query`): every step of `prepare` but the row
+    /// count it takes for the report. The parse is in, because an engine's
+    /// planning starts from text too.
+    ///
+    /// # Panics
+    ///
+    /// If the text does not parse or plan. The workload parsed and prepared
+    /// this very text before any cell ran, so either is a broken invariant.
+    fn plan(&self) -> (JoinQuery, PlannedQuery) {
+        let query: JoinQuery = self
+            .source
+            .text
+            .parse()
+            .unwrap_or_else(|error| panic!("the workload parsed this query: {error}"));
+        let planned = plan_query(
+            self.catalog,
+            &query,
+            self.source.planner,
+            self.prepared.trie_levels(),
+        )
+        .unwrap_or_else(|error| panic!("the workload prepared this query: {error}"));
+        (query, planned)
+    }
 }
 
 /// One relation on one structure: `bench ds`'s subject. A build is the
@@ -152,6 +217,10 @@ pub(crate) struct RelationSubject<'a, F> {
 impl<F: RelationFamily> Subject for RelationSubject<'_, F> {
     type Built<'s>
         = F::Rel
+    where
+        Self: 's;
+    type Planned<'s>
+        = ()
     where
         Self: 's;
 
@@ -171,6 +240,9 @@ impl<F: RelationFamily> Subject for RelationSubject<'_, F> {
     fn exercise(&self, built: &F::Rel) -> u64 { F::scan(built) }
 
     fn materialize(&self, _built: &F::Rel) -> Option<Materialized> { None }
+
+    /// A relation has no query to plan; `bench ds` refuses the metric.
+    fn plan(&self) {}
 }
 
 /// How Criterion samples: from `bench`'s flags, or, in tests, milliseconds
@@ -234,12 +306,13 @@ impl MeasureRequest<'_> {
     }
 
     /// Whether `metric` was asked for and runs under Criterion: every timed
-    /// metric, except that a single run records `materialize` as a value
-    /// (`Described::materialize_once`) and starts no Criterion function.
+    /// metric, except that a single run records `materialize` and `planning`
+    /// as values (`Described::materialize_once`, `Described::plan_once`) and
+    /// starts no Criterion function for them.
     fn criterion_runs(&self, metric: Metric) -> bool {
         self.metrics.contains(&metric)
             && metric.is_timed()
-            && !(self.single_run && metric == Metric::Materialize)
+            && !(self.single_run && matches!(metric, Metric::Materialize | Metric::Planning))
     }
 
     fn time_ref(&self, phase: &str) -> CriterionGroupRef {
@@ -283,6 +356,8 @@ pub(crate) struct Described<'s, S: Subject + 's> {
     counted: Option<Counted>,
     /// The one materialize of [`materialize_once`](Self::materialize_once).
     materialized: Option<Counted>,
+    /// How long the one planning of [`plan_once`](Self::plan_once) took.
+    planned: Option<Duration>,
 }
 
 impl<'s, S: Subject + 's> Described<'s, S> {
@@ -320,6 +395,7 @@ impl<'s, S: Subject + 's> Described<'s, S> {
             build_time,
             counted,
             materialized,
+            planned: None,
         }
     }
 
@@ -381,15 +457,28 @@ impl<'s, S: Subject + 's> Described<'s, S> {
     pub(crate) fn materialize_time(&self) -> Option<Duration> {
         self.materialized.map(|materialized| materialized.time)
     }
+
+    /// One timed planning, outside every Criterion timer: a probe's
+    /// single-run `planning` value (kept for [`measure`](Self::measure)). What
+    /// it planned is freed after the time is taken.
+    pub(crate) fn plan_once(&mut self) -> Duration {
+        let started = Instant::now();
+        let planned = self.subject.plan();
+        let time = started.elapsed();
+        drop(planned);
+        self.planned = Some(time);
+        time
+    }
 }
 
 impl<'s, S: Subject + 's> Described<'s, S> {
     /// Runs `request`'s metrics in the one order every cell follows:
     /// `iteration` and `materialize` on the describe set (each on a fresh
     /// build per sample when it mutates), then the describe set is dropped,
-    /// then `build` and `end_to_end`. Consuming `self` is what keeps any
-    /// other set from being alive while a build is timed. Every timed routine
-    /// returns what it built (`materialize`, its sorted batch), so Criterion
+    /// then `build` and `end_to_end`, then `planning`, which reads no set.
+    /// Consuming `self` is what keeps any other set from being alive while a
+    /// build is timed. Every timed routine returns what it built
+    /// (`materialize`, its sorted batch; `planning`, its plan), so Criterion
     /// frees it after the timer stops. A subject that does not stream has
     /// neither `iteration` nor `end_to_end`.
     pub(crate) fn measure(self, request: &MeasureRequest<'_>) -> Measured {
@@ -400,6 +489,7 @@ impl<'s, S: Subject + 's> Described<'s, S> {
             build_time,
             counted,
             materialized,
+            planned,
         } = self;
 
         let mut values = Vec::new();
@@ -437,6 +527,14 @@ impl<'s, S: Subject + 's> Described<'s, S> {
                     metric: ReportMetric::Time,
                     estimator: Estimator::Single,
                     value: nanos(materialized.time),
+                });
+            }
+            if let Some(planned) = planned {
+                values.push(ValueEntry {
+                    function: request.function_id("planning"),
+                    metric: ReportMetric::Time,
+                    estimator: Estimator::Single,
+                    value: nanos(planned),
                 });
             }
         }
@@ -543,6 +641,15 @@ impl<'s, S: Subject + 's> Described<'s, S> {
             });
             criterion_groups.push(request.time_ref("end_to_end"));
         }
+        if request.criterion_runs(Metric::Planning) {
+            // Last, with no set alive: planning reads the flat tuples (or an
+            // engine's loaded tables) and no build. The routine returns its
+            // plan, so Criterion frees it after the timer stops.
+            group.bench_function(request.function_id("planning"), |b| {
+                b.iter_batched(|| (), |()| subject.plan(), BatchSize::PerIteration);
+            });
+            criterion_groups.push(request.time_ref("planning"));
+        }
         group.finish();
         criterion.final_summary();
         Measured {
@@ -571,6 +678,7 @@ mod tests {
         Exercise(usize),
         Materialize(usize),
         Drop(usize),
+        Plan,
     }
 
     /// A built value that logs its own drop and keeps the live count.
@@ -624,6 +732,10 @@ mod tests {
             = Tracked
         where
             Self: 's;
+        type Planned<'s>
+            = ()
+        where
+            Self: 's;
 
         const EXERCISE_MUTATES: bool = MUTATES;
         const MATERIALIZE_MUTATES: bool = MATERIALIZE_MUTATING;
@@ -663,6 +775,8 @@ mod tests {
                 kept: None,
             })
         }
+
+        fn plan(&self) { self.log.borrow_mut().push(Event::Plan); }
     }
 
     #[test]
@@ -822,6 +936,70 @@ mod tests {
             .map(|v| v.function.as_str())
             .collect();
         assert_eq!(functions, ["build"]);
+    }
+
+    /// `planning` runs last, once every set is dropped, and never unasked.
+    #[test]
+    fn planning_runs_after_every_build_with_no_set_alive() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = quick(&dir);
+        let subject = Recording::<false>::new(vec![8]);
+        let metrics = [Metric::Planning, Metric::Build, Metric::EndToEnd];
+        let measured =
+            Described::new(&subject, false).measure(&request(&metrics, false, &settings));
+        let functions: Vec<&str> = measured
+            .criterion_groups
+            .iter()
+            .map(|g| g.function.as_str())
+            .collect();
+        assert_eq!(functions, ["build", "end_to_end", "planning"]);
+        let events = subject.events();
+        let planned = first(&events, |e| *e == Event::Plan);
+        let last_build = events
+            .iter()
+            .rposition(|e| matches!(e, Event::Build(_)))
+            .unwrap();
+        let last_drop = events
+            .iter()
+            .rposition(|e| matches!(e, Event::Drop(_)))
+            .unwrap();
+        assert!(planned > last_build, "planning ran before a timed build");
+        assert!(planned > last_drop, "planning ran while a set was alive");
+
+        let unasked = Recording::<false>::new(vec![8]);
+        Described::new(&unasked, false).measure(&request(&[Metric::Build], false, &settings));
+        assert!(!unasked.events().contains(&Event::Plan));
+    }
+
+    /// A probe plans once, outside Criterion, and records that as a single
+    /// value; without `plan_once` it records none.
+    #[test]
+    fn a_single_run_records_its_one_planning_and_starts_no_criterion_function() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = quick(&dir);
+        let subject = Recording::<false>::new(vec![1]);
+        let mut described = Described::new(&subject, true);
+        described.plan_once();
+        let measured = described.measure(&request(&[Metric::Planning], true, &settings));
+        assert!(measured.criterion_groups.is_empty());
+        let single: Vec<(&str, Estimator)> = measured
+            .values
+            .iter()
+            .map(|v| (v.function.as_str(), v.estimator))
+            .collect();
+        assert_eq!(single, [
+            ("build", Estimator::Single),
+            ("iteration", Estimator::Single),
+            ("planning", Estimator::Single),
+        ]);
+        assert_eq!(
+            subject
+                .events()
+                .iter()
+                .filter(|e| **e == Event::Plan)
+                .count(),
+            1
+        );
     }
 
     #[test]
@@ -1041,6 +1219,8 @@ mod tests {
         (RelationHeader::new_positional("edge", 2), tuples)
     }
 
+    const TWO_HOPS: &str = "Q(X, Z) :- edge(X, Y), edge(Y, Z).";
+
     /// The two-hop paths over [`edges`], prepared under the lexicographic
     /// optimiser.
     fn two_hops() -> (Catalog, Prepared) { two_hops_over(edges()) }
@@ -1050,11 +1230,46 @@ mod tests {
     fn two_hops_over(edge: (RelationHeader, Tuples)) -> (Catalog, Prepared) {
         use kermit_algos::{JoinQuery, LexicographicOptimiser, Planner, StatisticsLevel};
         let catalog = Catalog::new(vec![edge], StatisticsLevel::TupleCounts);
-        let query: JoinQuery = "Q(X, Z) :- edge(X, Y), edge(Y, Z).".parse().unwrap();
+        let query: JoinQuery = TWO_HOPS.parse().unwrap();
         let planner = Planner::new(Box::new(LexicographicOptimiser));
         let prepared =
             kermit::db::prepare(&catalog, &query, &planner, kermit_ds::TrieLevels::All).unwrap();
         (catalog, prepared)
+    }
+
+    /// A query subject's planning parses its text and plans it as the workload
+    /// did: the plan it returns names the query the prepared one executes.
+    #[test]
+    fn a_query_subject_plans_its_text_again_as_the_workload_prepared_it() {
+        let (catalog, prepared) = two_hops();
+        let family = TrieLftj::<kermit_ds::TreeTrie>::new(Default::default());
+        let subject = QuerySubject {
+            family: &family,
+            catalog: &catalog,
+            prepared: &prepared,
+            source: QuerySource::lexicographic(TWO_HOPS),
+        };
+        let (query, planned) = subject.plan();
+        assert_eq!(query.to_string(), TWO_HOPS);
+        let replanned = format!("{planned:?}");
+        assert!(
+            replanned.contains(&format!("{:?}", prepared.indexes())),
+            "{replanned} does not hold the prepared query's index specs"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "the workload parsed this query")]
+    fn a_query_subject_whose_text_does_not_parse_is_a_broken_invariant() {
+        let (catalog, prepared) = two_hops();
+        let family = TrieLftj::<kermit_ds::TreeTrie>::new(Default::default());
+        let subject = QuerySubject {
+            family: &family,
+            catalog: &catalog,
+            prepared: &prepared,
+            source: QuerySource::lexicographic("not a query"),
+        };
+        let _ = subject.plan();
     }
 
     #[test]
@@ -1065,6 +1280,7 @@ mod tests {
             family: &family,
             catalog: &catalog,
             prepared: &prepared,
+            source: QuerySource::lexicographic(TWO_HOPS),
         };
         let described = Described::new(&subject, true);
         assert_eq!(described.rows(), Some(1), "only 1 → 2 → 3");
@@ -1109,6 +1325,7 @@ mod tests {
             family: &family,
             catalog: &catalog,
             prepared: &prepared,
+            source: QuerySource::lexicographic(TWO_HOPS),
         };
         let built = subject.build();
         let materialized = subject
@@ -1132,6 +1349,7 @@ mod tests {
             family: &hash,
             catalog: &catalog,
             prepared: &prepared,
+            source: QuerySource::lexicographic(TWO_HOPS),
         };
         let materialized = subject
             .materialize(&subject.build())
@@ -1144,6 +1362,7 @@ mod tests {
             family: &tree,
             catalog: &catalog,
             prepared: &prepared,
+            source: QuerySource::lexicographic(TWO_HOPS),
         };
         let materialized = subject
             .materialize(&subject.build())
@@ -1163,6 +1382,7 @@ mod tests {
             family: &family,
             catalog: &catalog,
             prepared: &prepared,
+            source: QuerySource::lexicographic(TWO_HOPS),
         };
         let mut described = Described::new(&subject, false);
         assert_eq!(described.materialize_once(), Some(1));

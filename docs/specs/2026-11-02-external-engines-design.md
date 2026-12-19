@@ -119,7 +119,8 @@ recommendation on all five:
 11. **DuckDB prepares its statement at the end of `build`, not on first use.** This needs no
     `OnceCell`, which the flow profile marks as a landmine (interior mutability). DuckDB's `build`
     therefore includes its planning (well under a millisecond on these queries). `iteration` still
-    excludes it, and `end_to_end` includes it once per sample, as before.
+    excludes it, and `end_to_end` includes it once per sample, as before. (Superseded by
+    Amendment 2: the statement is prepared in `load`, and `build` copies nothing.)
 12. **Bounds and limits:**
     - `--engine-threads` is in `1..=available_parallelism()`, default 1;
     - `--materialize-max-bytes` is in `1 MiB..=1 TiB`, default 4 GiB;
@@ -645,3 +646,24 @@ findings fixed:
    says so. It is not measured separately.
 7. **Smaller cleanups.** One `EngineError::new` and one `engine::indexed_relations` serve both
    engines, and a unit test pins `NEMO_PHYSICAL_VERSION` (with `NEMO_REV`) against `Cargo.lock`.
+
+## Amendment 2 (2026-12-19): no copy and no planning in DuckDB's `build` (KERMI-18)
+
+The thesis sweep's audit (KERMI-11) found that this design charged DuckDB for two things kermit's
+cells do not pay or do not time, and the user had both removed:
+
+1. **No copy.** A kermit structure copies an index's rows because it must build an index over
+   them; DuckDB builds none, so its `CREATE TEMP TABLE` per spec was a copy with no counterpart,
+   and it hid the base tables' statistics from DuckDB's optimiser. The join is now one statement
+   over the loaded relations, each spec an inlined subquery (`sql::spec_select`), so a filter is
+   pushed into its scan. `Built` holds the statement and no table. This supersedes the summary
+   table's `build` row, the Translation section's `CREATE TEMP TABLE` and the DuckDB section's
+   `build` bullet.
+2. **No planning in a timed phase but `planning`.** kermit plans in the untimed `prepare`, and
+   decision 11 put DuckDB's planning in its timed `build`. `load` now writes the statement and
+   prepares it once into the connection's statement cache (`prepare_cached`; no `OnceCell`), and
+   `build` takes it from there. A second build alive beside the first misses the cache and
+   prepares its own, which is correct and only happens outside a timed body.
+3. **`planning` is its own opt-in metric**, on kermit's cells (`db::plan_query` from the query's
+   text) and on an engine with `Capabilities::plans` (`Engine::plan`; DuckDB, not Nemo), so a
+   query-in, answer-out time is `end_to_end + planning` on both sides. The report schema is v9.

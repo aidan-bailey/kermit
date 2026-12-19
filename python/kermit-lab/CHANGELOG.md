@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Report schema v6: a report's `values` list (the exact `space`, `bench probe`'s single runs)
   becomes summary rows, with an `estimator` column (`criterion`, `exact`, `single`)
 - `plan` and `answer_rows` axis columns
+- Report schema v9: the `planning` time phase, and `SCOPED_MEANING_CHANGES`, which refuses DuckDB
+  rows from both sides of v9 (its `build`, `iteration` and `end_to_end` changed meaning) while
+  kermit and Nemo rows load across it
 - `kl.plot(..., estimator=)` and `kermit-lab plot --estimator`
 
 ### Changed

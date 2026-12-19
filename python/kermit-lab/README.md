@@ -214,6 +214,13 @@ the like-for-like pairs: DuckDB against kermit on `end_to_end`, Nemo against ker
 hold more than one row (two optimisers, several HashTrie Layouts, two benchmarks sharing a query
 name), so filter the frame first. `speedup_table` excludes engine rows.
 
+A v9 report changes what DuckDB's time phases measure: its join reads the loaded relations
+directly, so its `build` copies no index's rows and prepares no statement, and its `end_to_end`
+holds no planning, as a kermit cell's never did. `kl.load` therefore refuses DuckDB rows from both
+sides of v9 in one call (`allow_mixed_schema=True` overrides), and loads kermit and Nemo rows
+across it, since none of their metrics changed. v9 also adds the opt-in `planning` time phase, on
+kermit's cells and DuckDB: add it to `end_to_end` on both sides for a time that includes planning.
+
 A `hash-index` join report carries the `join_order` axis (`derived` or `cost-based`, the binary
 hash join's join-order optimiser; no schema bump). `kl.load` keeps it as a column and back-fills
 `derived`, the order every earlier hash-index join ran, on `hash-index` join rows that lack it. A

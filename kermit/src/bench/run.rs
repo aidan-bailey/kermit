@@ -7,7 +7,7 @@ use {
         cell::{execution_segment, Cell, FamilyCell},
         criterion_directory_name,
         engine::{skip_notes, EngineCell},
-        measure::{CriterionSettings, Described, MeasureRequest, Subject},
+        measure::{CriterionSettings, Described, MeasureRequest, QuerySource, Subject},
         workload::{PreparedWorkload, Workload},
         Metric, CRITERION_MAX_DIRECTORY_NAME_BYTES,
     },
@@ -379,9 +379,9 @@ fn guard_requested(streams: bool, metric: bool, verifies: bool, single_run: bool
 /// `index` lines, the exact `space` and the count `--verify` checks, which
 /// `bench probe` also times; then
 /// [`Described::measure`] runs `iteration` on that build, drops it, and times
-/// `build` and `end_to_end`. With `settings.verify`, a query with an
-/// `expected` count is checked before any timer starts, and a mismatch aborts
-/// with every earlier query's report already in `sink`.
+/// `build`, `end_to_end` and `planning`. With `settings.verify`, a query with
+/// an `expected` count is checked before any timer starts, and a mismatch
+/// aborts with every earlier query's report already in `sink`.
 ///
 /// `materialize`, when asked for, is guarded first (see
 /// [`materialize_guard`]): its result is every full assignment, so it is
@@ -424,6 +424,10 @@ fn run_benchmark<C: Cell>(
     let join_order = join_order_label(cell.trie_levels(), planner.join_ordering());
     let group_segment = with_join_order(cell.group_segment(), join_order);
 
+    // What `planning` plans with: a planner from the flags that made the one
+    // the workload was prepared with, so it plans each query the same way.
+    let replanner = planner.instantiate();
+
     // A metric the cell cannot measure is not requested of it.
     let supported: Vec<Metric> = metrics
         .iter()
@@ -465,8 +469,12 @@ fn run_benchmark<C: Cell>(
         // second copy of it. The executed query (`#k` ids) is in the inner
         // message; the benchmark and the YAML query name it came from are the
         // context.
+        let source = QuerySource {
+            text: &query_def.text,
+            planner: &replanner,
+        };
         let subject = cell
-            .subject(catalog, prepared, guard.counts())
+            .subject(catalog, prepared, source, guard.counts())
             .with_context(|| {
                 format!("benchmark '{}' query '{}'", definition.name, query_def.name)
             })?;
@@ -599,6 +607,10 @@ fn run_benchmark<C: Cell>(
         if single_run {
             let build = described.build_time();
             let mut single = format!("build {build:?}");
+            if metrics.contains(&Metric::Planning) {
+                let planning = described.plan_once();
+                single = format!("planning {planning:?}, {single}");
+            }
             if streams {
                 let iteration = described
                     .exercise_time()
@@ -1228,6 +1240,7 @@ mod tests {
             relation_paths: Vec::new(),
             queries: vec![NamedQuery {
                 name: "triangle".to_string(),
+                text: "Q(X) :- r(X).".to_string(),
                 query: "Q(X) :- r(X).".parse().unwrap(),
                 expected: None,
             }],
@@ -1293,6 +1306,7 @@ mod tests {
                 .iter()
                 .map(|&(name, text)| NamedQuery {
                     name: name.to_string(),
+                    text: text.to_string(),
                     query: text.parse().unwrap(),
                     expected: None,
                 })

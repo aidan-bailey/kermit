@@ -276,9 +276,9 @@ mod with_both_engines {
     }
 
     /// Spec Acceptance 2: every kermit cell (four, with the hash index's) and
-    /// two engine cells in one v8 report.
+    /// two engine cells in one v9 report.
     #[test]
-    fn a_sweep_beside_the_engines_writes_a_v8_report() {
+    fn a_sweep_beside_the_engines_writes_a_v9_report() {
         let tmp = TempDir::new().unwrap();
         let (output, reports) = bench(&tmp, None, &[
             "run",
@@ -295,6 +295,7 @@ mod with_both_engines {
             "space",
             "materialize",
             "end-to-end",
+            "planning",
             "--verify",
         ]);
         let stderr = stderr(&output);
@@ -305,11 +306,18 @@ mod with_both_engines {
             "one query on four kermit cells and two engines"
         );
         for report in &reports {
-            assert_eq!(report["schema_version"], 8);
+            assert_eq!(report["schema_version"], 9);
             assert_eq!(report["axes"]["verified"], true, "{report}");
             assert_eq!(report["axes"]["answer_rows"], 4, "{report}");
         }
         assert_eq!(by_system(&reports, "kermit").len(), 4);
+        // Every kermit cell plans its query again for `planning`.
+        for kermit in by_system(&reports, "kermit") {
+            assert!(
+                functions(kermit).contains(&"planning".to_string()),
+                "{kermit}"
+            );
+        }
 
         let duckdb = by_system(&reports, "duckdb");
         let nemo = by_system(&reports, "nemo");
@@ -337,13 +345,15 @@ mod with_both_engines {
             .unwrap()
             .starts_with("nemo-physical"));
 
-        // DuckDB streams and reports no space; Nemo stores its result, so it
-        // skips the streamed metrics, and reports its trie's space.
+        // DuckDB streams, plans on its own and reports no space; Nemo stores
+        // its result and runs kermit's order, so it skips the streamed metrics
+        // and `planning`, and reports its trie's space.
         assert_eq!(functions(duckdb), [
             "build",
             "end_to_end",
             "iteration",
-            "materialize"
+            "materialize",
+            "planning"
         ]);
         assert!(value(duckdb, "space").is_none());
         assert_eq!(functions(nemo), ["build", "materialize"]);
@@ -359,11 +369,19 @@ mod with_both_engines {
             "{stderr}"
         );
         assert!(
+            stderr.contains("note: nemo has no planning step of its own, so it skips planning"),
+            "{stderr}"
+        );
+        assert!(
             stderr.contains("note: duckdb-t1 reports no space"),
             "{stderr}"
         );
         assert!(
             !stderr.contains("note: duckdb-t1 does not stream"),
+            "{stderr}"
+        );
+        assert!(
+            !stderr.contains("note: duckdb-t1 has no planning step"),
             "{stderr}"
         );
     }
@@ -384,13 +402,17 @@ mod with_both_engines {
         assert!(reports.iter().all(|report| report["kind"] == "probe"));
         let duckdb = by_system(&reports, "duckdb")[0];
         let nemo = by_system(&reports, "nemo")[0];
-        for phase in ["build", "iteration", "materialize"] {
+        for phase in ["build", "iteration", "materialize", "planning"] {
             assert_eq!(
                 value(duckdb, phase).unwrap()["estimator"],
                 "single",
                 "{phase}"
             );
         }
+        assert!(
+            value(nemo, "planning").is_none(),
+            "Nemo has no planning step of its own: {nemo}"
+        );
         assert_eq!(value(nemo, "build").unwrap()["estimator"], "single");
         assert_eq!(value(nemo, "materialize").unwrap()["estimator"], "single");
         assert!(

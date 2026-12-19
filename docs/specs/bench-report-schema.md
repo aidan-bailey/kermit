@@ -68,7 +68,7 @@ always parse a list.
 
 | Field       | Type                     | Description |
 |-------------|--------------------------|-------------|
-| `function`  | string                   | `space` (`bench run`, `bench join`, `bench probe`), `{ds}/space` (`bench ds`), or `build` / `iteration` / `materialize` (a probe's single runs; `materialize` only under `--materialize`). |
+| `function`  | string                   | `space` (`bench run`, `bench join`, `bench probe`), `{ds}/space` (`bench ds`), or `build` / `iteration` / `planning` / `materialize` (a probe's single runs; `planning` from v9, absent for an engine with no planning step of its own; `materialize` only under `--materialize`). |
 | `metric`    | `"time"` \| `"space"`    | What the value measures. |
 | `estimator` | `"exact"` \| `"single"`  | `exact`: a deterministic quantity (heap bytes, as built). `single`: one run's wall time, timed with an `Instant` around one describe build or one execution. A single run is cold; compare it with other single runs, never with a Criterion estimate. |
 | `value`     | number (u64)             | ns for time, bytes for space. |
@@ -103,6 +103,17 @@ join and rejects it. An engine's rows (below) use the same bare function ids und
 segment `duckdb-t{N}` or `nemo` in place of `{ds}/{algo}`: `build`, `materialize`, and, for DuckDB
 only (it streams), `iteration` and `end_to_end`; `space` is an exact `values` entry for Nemo only
 (DuckDB keeps no index).
+
+From v9, `planning` is a further opt-in Criterion time function (`--metrics planning` on
+`bench run` and `bench join`), timed last, after `end_to_end`, and `bench probe` always writes a
+single-run value of the same name. For a kermit cell it is the query from its text to its plan:
+parsing, validation, the selection rewrite, the statistics the optimiser asks for, the variable
+order (and the join order, on the hash-index cell) and the index plan, which is `prepare` without
+the `index_rows` count that `prepare` takes for the report alone. For DuckDB it is parsing,
+binding and optimising the join's one statement afresh. Nemo has no planning step of its own (it
+runs kermit's variable order), so it writes no `planning`, and stderr says so. No other time
+function holds planning, on any system: kermit plans in the untimed `prepare` and DuckDB in its
+untimed load. `bench ds` has no query and rejects the metric.
 
 In v5 the time functions ran as `build`, `iteration`, `end_to_end`, and
 `space` was a Criterion function (`space`, `{ds}/space`) measured through
@@ -300,7 +311,7 @@ bump — the `axes` field is an open map.
   pinned to it), or restructuring nesting.
 - **Also bump** when what a metric measures changes, even if every field
   keeps its name and type: values on either side are no longer comparable.
-  v3, v4, v5 and v7 are such bumps.
+  v3, v4, v5 and v7 are such bumps, and v9 is one for DuckDB's rows only.
 - **No bump** for additive changes: new `axes` keys, new optional fields on
   `CriterionGroupRef`, new conventional values for `kind` or `metric`.
 - Consumers should refuse to parse if `schema_version` is missing or
@@ -322,6 +333,13 @@ bump — the `axes` field is an open map.
   v7 run report carries `data_structure` and `algorithm`, kermit-lab relies on
   that (one back-fill keys on `algorithm` being present), and an older
   kermit-lab would misread an engine row.
+- v9 changes what DuckDB's `build`, `iteration` and `end_to_end` measure and
+  nothing else: up to v8 its `build` copied each index's rows into a temporary
+  table and prepared the join, and from v9 it copies nothing and takes a
+  statement the untimed load prepared, so `iteration` scans the loaded
+  relations. kermit-lab therefore refuses DuckDB rows from both sides of
+  version 9 in one call and loads every other row across it. `planning` is new
+  and opt-in.
 
 ## Change log
 
@@ -358,3 +376,4 @@ bump — the `axes` field is an open map.
 | 8 (no bump) | 2026-11-17 | The `join_order` axis (`--join-order derived\|cost-based`, which follows `--optimiser` when unset), on the `HashIndex` × `BinaryHashJoin` cell's rows only, and a `join order` metadata line (after the cell's other metadata lines, before `allocator`). The hash-index cell's Criterion group now leads its cell segment with the join order (`…/{derived\|cost-based}/HashIndex/BinaryHashJoin`); every other cell's group is unchanged, so a hash-index group written before this change has no join-order segment. Additive: no metric changes meaning and no existing key changes type, so `schema_version` stays 8. kermit-lab back-fills `derived` on older hash-index join rows (`SCOPED_JOIN_AXIS_DEFAULTS`). |
 | 8 (no bump) | 2026-12-10 | The CLI's HashTrie levels default becomes `keys` (it was `all`), after the KERMI-1 pilot. Every HashTrie report records `ds_layout_levels` from its type, so rows from either side of the switch stay labelled and `schema_version` stays 8; `bench ds` still records `all`. Earlier rows without the axis keep the `all` back-fill, which is what they ran. |
 | 8 (no bump) | 2026-12-10 | DuckDB rows carry `engine_memory_limit` (`--engine-memory-limit`, bytes, default 8,000,000,000). Additive: no metric changes meaning and no existing key changes type, so `schema_version` stays 8. kermit-lab back-fills 8,000,000,000 on older DuckDB rows. |
+| 9       | 2026-12-19 | DuckDB without the copy, and the opt-in `planning` metric (KERMI-18). What DuckDB's `build`, `iteration` and `end_to_end` measure changed, so its v9 rows are not comparable with its v8 rows, and kermit-lab refuses DuckDB rows from both sides of v9 in one call unless `allow_mixed_schema=True`; kermit's and Nemo's rows are unchanged and load across it. Up to v8 DuckDB's `build` ran one `CREATE TEMP TABLE … AS SELECT` per index and prepared the join's statement, a copy DuckDB needs no index for and a planning step no kermit metric holds. From v9 the join is one statement over the loaded relations, each index an inlined subquery, written and prepared in the untimed load; `build` takes that statement from the connection's cache. New Criterion function and single-run value `planning` (see "Time and space function ids"): kermit's cells and DuckDB write it, Nemo does not. `bench probe` always records it, so every probe report gains one `values` entry per cell. |

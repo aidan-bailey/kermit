@@ -98,13 +98,13 @@ fn a_probe_verifies_each_query_and_times_one_build_and_one_run() {
     for report in &reports {
         assert_eq!(report["kind"], "probe");
         assert_eq!(report["axes"]["system"], "kermit");
-        assert_eq!(report["schema_version"], 8);
+        assert_eq!(report["schema_version"], 9);
         assert!(report["criterion_groups"].as_array().unwrap().is_empty());
         assert_eq!(report["axes"]["verified"], true);
         let space = value(report, "space");
         assert_eq!(space["metric"], "space");
         assert_eq!(space["estimator"], "exact");
-        for phase in ["build", "iteration"] {
+        for phase in ["build", "iteration", "planning"] {
             let single = value(report, phase);
             assert_eq!(single["metric"], "time", "{phase}");
             assert_eq!(single["estimator"], "single", "{phase}");
@@ -120,7 +120,12 @@ fn a_probe_verifies_each_query_and_times_one_build_and_one_run() {
         stderr.contains("bench probe: skipping incompatible pair"),
         "{stderr}"
     );
-    assert!(stderr.contains("single run:"), "{stderr}");
+    assert!(
+        stderr
+            .lines()
+            .any(|line| line.trim_start().starts_with("single run:") && line.contains("planning ")),
+        "{stderr}"
+    );
     assert!(
         !workspace.path().join("criterion").exists(),
         "a probe writes no Criterion output"

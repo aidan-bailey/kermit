@@ -340,8 +340,8 @@ enum BenchSubcommand {
         #[arg(short, long, value_name = "PATH")]
         output: Option<PathBuf>,
 
-        /// Metrics to benchmark (`end-to-end` is opt-in, not in the default
-        /// set)
+        /// Metrics to benchmark (`end-to-end`, `materialize` and `planning`
+        /// are opt-in, not in the default set)
         #[arg(
             short,
             long,
@@ -415,8 +415,8 @@ enum BenchSubcommand {
         #[command(flatten)]
         selection: RunSelection,
 
-        /// Metrics to benchmark (`end-to-end` is opt-in, not in the default
-        /// set)
+        /// Metrics to benchmark (`end-to-end`, `materialize` and `planning`
+        /// are opt-in, not in the default set)
         #[arg(
             short,
             long,
@@ -938,8 +938,8 @@ fn run_ds_bench_command(
     metrics: Vec<Metric>, queries_per_build: u32, layout: LayoutChoices, config: ConfigChoices,
     build: BuildChoices,
 ) -> anyhow::Result<()> {
-    // A relation has no join to materialize.
-    bench::ds::refuse_materialize(&metrics)?;
+    // A relation has no join to materialize and no query to plan.
+    bench::ds::refuse_query_metrics(&metrics)?;
     // None of `bench ds`'s metrics calls `seek`: build constructs the
     // relation, iteration and end_to_end scan it with open/next/up
     // (`TrieIteratorWrapper::advance`), and space measures it. Accepting
@@ -1109,13 +1109,15 @@ fn run_bench_run_command(
 /// Handler for `bench probe`: `bench run`'s runner with the probe's fixed
 /// settings. Every query is counted and, where it declares `expected`,
 /// verified; its describe step's build and execution times are recorded as
-/// single-run values beside its exact `space`; nothing goes through
-/// Criterion. With `materialize`, the query is also materialized once and
-/// that time recorded as a single-run `materialize` value.
+/// single-run values beside its exact `space`, and so is one planning, on
+/// every cell that plans (a kermit cell, or an engine with a planner of its
+/// own); nothing goes through Criterion. With `materialize`, the query is
+/// also materialized once and that time recorded as a single-run
+/// `materialize` value.
 fn run_bench_probe_command(
     bench_args: &BenchArgs, selection: RunSelection, materialize: bool, materialize_max_bytes: u64,
 ) -> anyhow::Result<()> {
-    let mut metrics = vec![Metric::Space];
+    let mut metrics = vec![Metric::Space, Metric::Planning];
     if materialize {
         metrics.push(Metric::Materialize);
     }

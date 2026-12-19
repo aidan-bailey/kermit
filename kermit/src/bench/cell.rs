@@ -13,7 +13,7 @@
 
 use {
     super::{
-        measure::{QuerySubject, Subject},
+        measure::{QuerySource, QuerySubject, Subject},
         Metric,
     },
     crate::{
@@ -65,8 +65,11 @@ pub(crate) trait Cell {
     /// error rather than a panic in a timed body; a kermit cell cannot fail.
     /// `count` is false when the memory guard skips `materialize` for a
     /// non-streaming subject: the preflight then loads and builds only.
+    /// `source` is what the `planning` metric plans again; an engine cell,
+    /// which plans its own statement, ignores it.
     fn subject<'a>(
-        &'a self, catalog: &'a Catalog, prepared: &'a Prepared, count: bool,
+        &'a self, catalog: &'a Catalog, prepared: &'a Prepared, source: QuerySource<'a>,
+        count: bool,
     ) -> anyhow::Result<Self::Subject<'a>>;
 
     /// Axes read from the query's subject, merged into that query's report axes
@@ -156,12 +159,14 @@ impl<F: ExecutionFamily> Cell for FamilyCell<'_, F> {
     fn supports(&self, _metric: Metric) -> bool { true }
 
     fn subject<'a>(
-        &'a self, catalog: &'a Catalog, prepared: &'a Prepared, _count: bool,
+        &'a self, catalog: &'a Catalog, prepared: &'a Prepared, source: QuerySource<'a>,
+        _count: bool,
     ) -> anyhow::Result<QuerySubject<'a, F>> {
         Ok(QuerySubject {
             family: self.0,
             catalog,
             prepared,
+            source,
         })
     }
 }
@@ -196,6 +201,8 @@ mod tests {
         }
     }
 
+    const TWO_HOPS: &str = "Q(X, Z) :- edge(X, Y), edge(Y, Z).";
+
     /// `edge` (1 → 2, 2 → 3, 1 → 3) and the two-hop query over it, prepared
     /// under `levels`: the only answer is 1 → 2 → 3.
     fn two_hops(levels: TrieLevels) -> (Catalog, Prepared) {
@@ -207,7 +214,7 @@ mod tests {
             vec![(RelationHeader::new_positional("edge", 2), tuples)],
             StatisticsLevel::TupleCounts,
         );
-        let query: JoinQuery = "Q(X, Z) :- edge(X, Y), edge(Y, Z).".parse().unwrap();
+        let query: JoinQuery = TWO_HOPS.parse().unwrap();
         let planner = Planner::new(Box::new(LexicographicOptimiser));
         let prepared = kermit::db::prepare(&catalog, &query, &planner, levels).unwrap();
         (catalog, prepared)
@@ -279,12 +286,25 @@ mod tests {
             Metric::Space,
             Metric::EndToEnd,
             Metric::Materialize,
+            Metric::Planning,
         ] {
             assert!(cell.supports(metric), "{metric:?}");
         }
         let (catalog, prepared) = two_hops(TrieLevels::All);
-        cell.subject(&catalog, &prepared, true).unwrap();
-        cell.subject(&catalog, &prepared, false).unwrap();
+        cell.subject(
+            &catalog,
+            &prepared,
+            QuerySource::lexicographic(TWO_HOPS),
+            true,
+        )
+        .unwrap();
+        cell.subject(
+            &catalog,
+            &prepared,
+            QuerySource::lexicographic(TWO_HOPS),
+            false,
+        )
+        .unwrap();
     }
 
     #[test]
@@ -292,7 +312,14 @@ mod tests {
         let family = TrieLftj::<TreeTrie>::new(Default::default());
         let cell = FamilyCell(&family);
         let (catalog, prepared) = two_hops(TrieLevels::All);
-        let subject = cell.subject(&catalog, &prepared, true).unwrap();
+        let subject = cell
+            .subject(
+                &catalog,
+                &prepared,
+                QuerySource::lexicographic(TWO_HOPS),
+                true,
+            )
+            .unwrap();
         assert!(cell.subject_axes(&subject).is_empty());
         const {
             assert!(<FamilyCell<'_, TrieLftj<TreeTrie>> as Cell>::PER_INDEX_BYTES);
@@ -304,7 +331,14 @@ mod tests {
         let family = TrieLftj::<TreeTrie>::new(Default::default());
         let cell = FamilyCell(&family);
         let (catalog, prepared) = two_hops(TrieLevels::All);
-        let subject = cell.subject(&catalog, &prepared, true).unwrap();
+        let subject = cell
+            .subject(
+                &catalog,
+                &prepared,
+                QuerySource::lexicographic(TWO_HOPS),
+                true,
+            )
+            .unwrap();
         let described = Described::new(&subject, true);
         assert_eq!(described.rows(), Some(1), "only 1 → 2 → 3");
         assert_eq!(described.bytes().len(), prepared.indexes().len());

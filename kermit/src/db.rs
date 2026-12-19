@@ -34,7 +34,7 @@ pub use {
     catalog::Catalog,
     lifecycle::{
         build, build_with, check_multiplicity, execute, execute_assignments, materialize_count,
-        prepare, Indexes, Prepared,
+        plan_query, prepare, Indexes, PlannedQuery, Prepared,
     },
     validation::{validate_query, JoinError, RelationArities},
 };

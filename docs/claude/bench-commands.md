@@ -23,7 +23,8 @@ cargo run -- bench run triangle -i hash-index -a binary-hash-join  # The binary 
 cargo run -- bench run triangle -i hash-index -a binary-hash-join --optimiser cost-based --join-order derived  # The binary hash join's join order: --join-order derived|cost-based (hash-index cell only; unset, it follows --optimiser: cost-based gives cost-based, the others derived)
 cargo run -- bench run --all -i all -a all                         # Every benchmark × the 4 valid (structure, algorithm) cells; incompatible pairs are skipped with a stderr note
 cargo run -- bench run watdiv-example -i tree-trie -a leapfrog-triejoin --force  # Force-regenerate a generator-driven benchmark
-cargo run -- bench probe triangle -i all -a all                     # Screen a benchmark without Criterion: verify, one timed build and run, exact space
+cargo run -- bench run triangle -i all -a all -m build iteration end-to-end planning  # The opt-in planning metric: the query from its text to its plan, which no other metric holds (DuckDB times its own; Nemo skips it with a note)
+cargo run -- bench probe triangle -i all -a all                     # Screen a benchmark without Criterion: verify, one timed build, run and planning, exact space
 cargo run -p kermit --features engine-duckdb,engine-nemo -- bench run triangle -i all -a all --engine duckdb,nemo --metrics build iteration space materialize end-to-end --verify  # External engines beside the four cells (features off by default; the dev shell links Nix's libduckdb)
 cargo run -p kermit --features engine-duckdb,engine-nemo -- bench probe triangle -i all -a all --engine duckdb,nemo --materialize  # Screen engines too, and the opt-in materialize metric (single run)
 cargo run -- bench gen watdiv --scale 100 --tag dev                # Generate WatDiv benchmark on the fly (imperative)

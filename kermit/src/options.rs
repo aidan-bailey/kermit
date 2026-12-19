@@ -1583,6 +1583,7 @@ mod tests {
             );
         }
         assert!(!duckdb.supports(Metric::Space) && nemo.supports(Metric::Space));
+        assert!(duckdb.supports(Metric::Planning) && !nemo.supports(Metric::Planning));
     }
 
     /// Every `--ds-layout-hasher` choice names exactly one `HashStrategy`

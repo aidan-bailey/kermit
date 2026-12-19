@@ -200,7 +200,7 @@ def test_bench_probe_report_loads(tmp_path: Path) -> None:
     assert set(df["schema_version"]) == {kl.SCHEMA_VERSION}
     assert set(df["estimator"]) == {"exact", "single"}
     single = df[df["estimator"] == "single"]
-    assert set(single["phase"]) == {"build", "iteration"}
+    assert set(single["phase"]) == {"build", "iteration", "planning"}
     assert (single["mean_ns"] > 0).all()
     assert df["verified"].all()
     assert df["answer_rows"].notna().all()

@@ -3,22 +3,23 @@
 //!
 //! [`EngineSubject`] is the [`Subject`] the measure layer times: `build` is one
 //! timed engine build, `exercise` one streamed count, `materialize` one stored
-//! result. [`EngineCell`] is the [`Cell`] the per-query loop drives. Both are
-//! generic in the engine, so adding an engine adds no code here. The dispatch
-//! in `run.rs` prints [`skip_notes`] once per cell and benchmark;
-//! `run_benchmark` filters the requested metrics through [`Cell::supports`].
+//! result, `plan` one planning by the engine itself. [`EngineCell`] is the
+//! [`Cell`] the per-query loop drives. Both are generic in the engine, so
+//! adding an engine adds no code here. The dispatch in `run.rs` prints
+//! [`skip_notes`] once per cell and benchmark; `run_benchmark` filters the
+//! requested metrics through [`Cell::supports`].
 //!
 //! Every engine method is fallible, but a timed body cannot return an error. So
 //! [`EngineCell::preflight`] runs the whole path once (the count only when
-//! asked), untimed, inside [`Cell::subject`], and turns any error into the
-//! cell's error; the subject keeps the preflight's load. The timed bodies then
-//! `expect`, because an error that first appears after a clean preflight is a
-//! broken invariant.
+//! asked, the planning only for an engine that plans), untimed, inside
+//! [`Cell::subject`], and turns any error into the cell's error; the subject
+//! keeps the preflight's load. The timed bodies then `expect`, because an error
+//! that first appears after a clean preflight is a broken invariant.
 
 use {
     super::{
         cell::Cell,
-        measure::{Materialized, Subject},
+        measure::{Materialized, QuerySource, Subject},
         Metric,
     },
     crate::bench_report::{format_bytes, MetadataLine},
@@ -66,6 +67,11 @@ pub(crate) struct EngineBuilt<'s, E: Engine + 'static> {
 impl<E: Engine + 'static> Subject for EngineSubject<'_, E> {
     type Built<'s>
         = EngineBuilt<'s, E>
+    where
+        Self: 's;
+    /// `None` for a query of checks only, which never reaches the engine.
+    type Planned<'s>
+        = Option<E::Planned<'s>>
     where
         Self: 's;
 
@@ -141,6 +147,19 @@ impl<E: Engine + 'static> Subject for EngineSubject<'_, E> {
             kept,
         })
     }
+
+    /// One planning by the engine itself, of the statement its load wrote. A
+    /// query of checks never reaches the engine, so it has nothing to plan.
+    fn plan(&self) -> Option<E::Planned<'_>> {
+        assert!(
+            E::CAPABILITIES.plans,
+            "{} does not plan on its own: plan is only called on an engine that does",
+            E::CAPABILITIES.name
+        );
+        self.loaded
+            .as_ref()
+            .map(|loaded| expect_clean(E::plan(loaded), "plan"))
+    }
 }
 
 /// One engine, with its settings, as a cell of a sweep.
@@ -165,6 +184,9 @@ impl<E: Engine + 'static> EngineCell<E> {
         })?;
         let context = || format!("{label} failed on query '{}'", prepared.query());
         let loaded = E::load(&self.settings, catalog, prepared).with_context(context)?;
+        if E::CAPABILITIES.plans {
+            E::plan(&loaded).with_context(context)?;
+        }
         {
             let built = E::build(&loaded, prepared).with_context(context)?;
             if count {
@@ -239,14 +261,16 @@ impl<E: Engine + 'static> Cell for EngineCell<E> {
     fn supports(&self, metric: Metric) -> bool { metric.measured_by(&E::CAPABILITIES) }
 
     /// The preflight, untimed: support, then the one load the subject keeps,
-    /// then a trial build and, when `count` is true, one count on it
+    /// then one planning for an engine that plans on its own, then a trial
+    /// build and, when `count` is true, one count on it
     /// (`stream`, or else `materialize`). The trial build is dropped before
     /// the describe step builds. `count` is false only when the memory guard
     /// skips `materialize` for an engine that does not stream; `run_benchmark`
     /// always passes true for a streaming one. A query of checks never reaches
     /// the engine, so it loads nothing and needs no check.
     fn subject<'a>(
-        &'a self, catalog: &'a Catalog, prepared: &'a Prepared, count: bool,
+        &'a self, catalog: &'a Catalog, prepared: &'a Prepared, _source: QuerySource<'a>,
+        count: bool,
     ) -> anyhow::Result<EngineSubject<'a, E>> {
         let loaded = if prepared.indexes().is_empty() {
             None
@@ -271,8 +295,9 @@ impl<E: Engine + 'static> Cell for EngineCell<E> {
 }
 
 /// The stderr notes for the metrics a cell cannot measure and the run asked
-/// for: `iteration` and `end-to-end` of an engine that does not stream, and
-/// `space` of one that reports none. A probe (`single_run`) asks for a single
+/// for: `iteration` and `end-to-end` of an engine that does not stream,
+/// `planning` of one that does not plan on its own, and `space` of one that
+/// reports none. A probe (`single_run`) asks for a single
 /// `iteration` run without naming it. The measure layer acts on the
 /// same fact: `Described::measure` skips `iteration` and `end_to_end` for
 /// a non-streaming subject, and `Described::materialize_once` /
@@ -288,6 +313,11 @@ pub(crate) fn skip_notes<C: Cell>(cell: &C, metrics: &[Metric], single_run: bool
     {
         notes.push(format!(
             "note: {label} does not stream, so it skips iteration and end-to-end"
+        ));
+    }
+    if asked(Metric::Planning) && !cell.supports(Metric::Planning) {
+        notes.push(format!(
+            "note: {label} has no planning step of its own, so it skips planning"
         ));
     }
     if asked(Metric::Space) && !cell.supports(Metric::Space) {
@@ -314,6 +344,7 @@ pub(crate) mod test_support {
         static COUNTED: std::cell::RefCell<Vec<&'static str>> =
             const { std::cell::RefCell::new(Vec::new()) };
         static LOADS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        static PLANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
     fn counted(call: &'static str) { COUNTED.with(|counted| counted.borrow_mut().push(call)); }
@@ -328,9 +359,14 @@ pub(crate) mod test_support {
     /// the last call.
     pub(crate) fn take_loads() -> usize { LOADS.with(|loads| loads.replace(0)) }
 
+    /// How many times the fakes of this test's thread have run `plan` since
+    /// the last call.
+    pub(crate) fn take_plans() -> usize { PLANS.with(|plans| plans.replace(0)) }
+
     /// `stream` counts [`Fake::STREAM_ROWS`], `materialize` counts
     /// [`Fake::MATERIALIZE_ROWS`] and, when `S` (DuckDB-shaped), returns an
-    /// empty sorted batch beside the count, as DuckDB does.
+    /// empty sorted batch beside the count, as DuckDB does. It plans on its
+    /// own exactly when it streams, as DuckDB does and Nemo does not.
     pub(crate) struct Fake<const S: bool, const P: bool, const K: bool>;
 
     impl<const S: bool, const P: bool, const K: bool> Fake<S, P, K> {
@@ -345,6 +381,10 @@ pub(crate) mod test_support {
         where
             Self: 'l;
         type Loaded = ();
+        type Planned<'l>
+            = ()
+        where
+            Self: 'l;
         type Settings = ();
 
         const CAPABILITIES: Capabilities = Capabilities {
@@ -352,6 +392,7 @@ pub(crate) mod test_support {
             threaded: false,
             memory_limited: false,
             streams: S,
+            plans: S,
             keeps_duplicates: K,
             materialize_mutates: !S,
             has_space: P,
@@ -373,6 +414,14 @@ pub(crate) mod test_support {
 
         fn load(_: &(), _: &Catalog, _: &Prepared) -> Result<(), EngineError> {
             LOADS.with(|loads| loads.set(loads.get() + 1));
+            Ok(())
+        }
+
+        fn plan<'l>(_: &'l ()) -> Result<(), EngineError>
+        where
+            Self: 'l,
+        {
+            PLANS.with(|plans| plans.set(plans.get() + 1));
             Ok(())
         }
 
@@ -403,7 +452,7 @@ pub(crate) mod test_support {
 mod tests {
     use {
         super::{
-            test_support::{take_counted, Fake},
+            test_support::{take_counted, take_plans, Fake},
             *,
         },
         kermit::db::prepare,
@@ -448,6 +497,9 @@ mod tests {
         prepare(catalog, &query, &planner(), TrieLevels::All).expect("a query of checks")
     }
 
+    /// An engine cell plans its own statement and ignores the query's source.
+    fn unplanned() -> QuerySource<'static> { QuerySource::lexicographic("") }
+
     fn cell<E: Engine>() -> EngineCell<E> {
         EngineCell {
             settings: E::Settings::default(),
@@ -468,7 +520,9 @@ mod tests {
         let catalog = duplicated_checks();
         let prepared = prepared(&catalog, "Q(X) :- r(X), s(c7, c8).");
         let cell = cell::<Bag>();
-        let subject = cell.subject(&catalog, &prepared, true).unwrap();
+        let subject = cell
+            .subject(&catalog, &prepared, unplanned(), true)
+            .unwrap();
         let built = subject.build();
         assert_eq!(subject.exercise(&built), Bag::STREAM_ROWS * 2);
         // `materialize` counts distinct rows, so the multiplicity does not
@@ -485,7 +539,9 @@ mod tests {
         let catalog = duplicated_checks();
         let prepared = prepared(&catalog, "Q(X) :- r(X), s(c7, c8).");
         let cell = cell::<Set>();
-        let subject = cell.subject(&catalog, &prepared, true).unwrap();
+        let subject = cell
+            .subject(&catalog, &prepared, unplanned(), true)
+            .unwrap();
         let built = subject.build();
         assert_eq!(subject.exercise(&built), Set::STREAM_ROWS);
     }
@@ -495,7 +551,9 @@ mod tests {
         let catalog = catalog(&[("r", 1, &[&[1], &[2]]), ("s", 2, &[&[9, 9]])]);
         let prepared = prepared(&catalog, "Q(X) :- r(X), s(c7, c8).");
         let cell = cell::<Bag>();
-        let subject = cell.subject(&catalog, &prepared, true).unwrap();
+        let subject = cell
+            .subject(&catalog, &prepared, unplanned(), true)
+            .unwrap();
         let built = subject.build();
         assert_eq!(subject.exercise(&built), 0);
         assert_eq!(subject.materialize(&built).unwrap().rows, 0);
@@ -512,8 +570,10 @@ mod tests {
         // never reaches the engine.
         let banned = checks_only(&catalog, "Q(X) :- banned(c1).");
         assert_eq!(banned.relations(), vec!["banned"]);
-        cell.subject(&catalog, &banned, true).unwrap();
-        let subject = cell.subject(&catalog, &prepared, true).unwrap();
+        cell.subject(&catalog, &banned, unplanned(), true).unwrap();
+        let subject = cell
+            .subject(&catalog, &prepared, unplanned(), true)
+            .unwrap();
         let built = subject.build();
         // The empty row, once per duplicate of the check's row.
         assert_eq!(subject.exercise(&built), 2);
@@ -528,7 +588,9 @@ mod tests {
         let prepared = prepared(&catalog, "Q(X) :- r(X).");
 
         let storing = cell::<Storing>();
-        let subject = storing.subject(&catalog, &prepared, true).unwrap();
+        let subject = storing
+            .subject(&catalog, &prepared, unplanned(), true)
+            .unwrap();
         let built = subject.build();
         assert_eq!(subject.heap_bytes(&built), vec![Storing::SPACE_BYTES]);
         let axes = storing.subject_axes(&subject);
@@ -538,7 +600,7 @@ mod tests {
         assert!(subject.materialize(&built).unwrap().kept.is_none());
 
         let bag = cell::<Bag>();
-        let subject = bag.subject(&catalog, &prepared, true).unwrap();
+        let subject = bag.subject(&catalog, &prepared, unplanned(), true).unwrap();
         let built = subject.build();
         assert!(subject.heap_bytes(&built).is_empty());
     }
@@ -549,7 +611,9 @@ mod tests {
         let catalog = duplicated_checks();
         let prepared = prepared(&catalog, "Q(X) :- r(X).");
         let cell = cell::<Storing>();
-        let subject = cell.subject(&catalog, &prepared, true).unwrap();
+        let subject = cell
+            .subject(&catalog, &prepared, unplanned(), true)
+            .unwrap();
         let built = subject.build();
         let _ = subject.exercise(&built);
     }
@@ -571,8 +635,9 @@ mod tests {
         let supported = prepared(&catalog, "Q(X) :- r(X).");
         let banned = prepared(&catalog, "Q(X) :- banned(X).");
         let cell = cell::<Bag>();
-        cell.subject(&catalog, &supported, true).unwrap();
-        let Err(error) = cell.subject(&catalog, &banned, true) else {
+        cell.subject(&catalog, &supported, unplanned(), true)
+            .unwrap();
+        let Err(error) = cell.subject(&catalog, &banned, unplanned(), true) else {
             panic!("the fake refuses a query that reads `banned`");
         };
         let error = error.to_string();
@@ -593,23 +658,77 @@ mod tests {
         // false), which still loads and builds.
         let storing = cell::<Storing>();
         let _ = take_counted();
-        storing.subject(&catalog, &prepared, false).unwrap();
+        storing
+            .subject(&catalog, &prepared, unplanned(), false)
+            .unwrap();
         assert!(take_counted().is_empty());
-        storing.subject(&catalog, &prepared, true).unwrap();
+        storing
+            .subject(&catalog, &prepared, unplanned(), true)
+            .unwrap();
         assert_eq!(take_counted(), vec!["materialize"]);
 
         // A streaming engine counts through `stream`; `run_benchmark` always
         // passes true for it.
         let bag = cell::<Bag>();
-        bag.subject(&catalog, &prepared, true).unwrap();
+        bag.subject(&catalog, &prepared, unplanned(), true).unwrap();
         assert_eq!(take_counted(), vec!["stream"]);
+    }
+
+    /// An engine that plans on its own plans once in the preflight, so the
+    /// timed `planning` body may `expect`, and once per `plan` of its subject.
+    /// One that does not is never asked.
+    #[test]
+    fn an_engine_that_plans_is_planned_in_the_preflight_and_by_its_subject() {
+        let catalog = duplicated_checks();
+        let prepared = prepared(&catalog, "Q(X) :- r(X).");
+
+        let bag = cell::<Bag>();
+        let _ = take_plans();
+        let subject = bag.subject(&catalog, &prepared, unplanned(), true).unwrap();
+        assert_eq!(take_plans(), 1, "the preflight plans once");
+        assert!(subject.plan().is_some());
+        assert_eq!(take_plans(), 1);
+        assert!(bag.supports(Metric::Planning));
+
+        let storing = cell::<Storing>();
+        storing
+            .subject(&catalog, &prepared, unplanned(), true)
+            .unwrap();
+        assert_eq!(take_plans(), 0, "Nemo-shaped: no planning step");
+        assert!(!storing.supports(Metric::Planning));
+    }
+
+    /// A query of checks never reaches the engine, so it has nothing to plan.
+    #[test]
+    fn a_query_of_checks_plans_nothing() {
+        let catalog = duplicated_checks();
+        let prepared = checks_only(&catalog, "Q(X) :- s(c7, c8).");
+        let cell = cell::<Bag>();
+        let _ = take_plans();
+        let subject = cell
+            .subject(&catalog, &prepared, unplanned(), true)
+            .unwrap();
+        assert!(subject.plan().is_none());
+        assert_eq!(take_plans(), 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "fake does not plan on its own")]
+    fn planning_a_storing_engine_is_a_broken_invariant() {
+        let catalog = duplicated_checks();
+        let prepared = prepared(&catalog, "Q(X) :- r(X).");
+        let cell = cell::<Storing>();
+        let subject = cell
+            .subject(&catalog, &prepared, unplanned(), true)
+            .unwrap();
+        let _ = subject.plan();
     }
 
     #[test]
     fn preflight_without_the_count_still_checks_support() {
         let catalog = duplicated_checks();
         let banned = prepared(&catalog, "Q(X) :- banned(X).");
-        let Err(error) = cell::<Storing>().subject(&catalog, &banned, false) else {
+        let Err(error) = cell::<Storing>().subject(&catalog, &banned, unplanned(), false) else {
             panic!("the fake refuses a query that reads `banned`");
         };
         let error = error.to_string();
@@ -650,8 +769,12 @@ mod tests {
 
     #[test]
     fn the_skip_notes_name_each_metric_asked_for_and_not_measurable() {
-        use Metric::{Build, EndToEnd, Iteration, Space};
+        use Metric::{Build, EndToEnd, Iteration, Planning, Space};
         let storing = cell::<Storing>();
+        assert_eq!(skip_notes(&storing, &[Build, Planning], false), vec![
+            "note: fake has no planning step of its own, so it skips planning".to_string()
+        ]);
+        assert!(skip_notes(&cell::<Bag>(), &[Build, Planning], false).is_empty());
         assert_eq!(
             skip_notes(&storing, &[Build, Iteration, Space, EndToEnd], false),
             vec!["note: fake does not stream, so it skips iteration and end-to-end".to_string()]

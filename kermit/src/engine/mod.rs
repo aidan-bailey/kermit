@@ -61,6 +61,7 @@ impl EngineKind {
                 threaded: true,
                 memory_limited: true,
                 streams: true,
+                plans: true,
                 keeps_duplicates: true,
                 materialize_mutates: false,
                 has_space: false,
@@ -70,6 +71,7 @@ impl EngineKind {
                 threaded: false,
                 memory_limited: false,
                 streams: false,
+                plans: false,
                 keeps_duplicates: false,
                 materialize_mutates: true,
                 has_space: true,
@@ -106,6 +108,11 @@ pub struct Capabilities {
     /// Whether [`Engine::stream`] is implemented, which `iteration` and
     /// `end_to_end` need. DuckDB: true. Nemo: false.
     pub streams: bool,
+    /// Whether the engine plans the query itself, in a step of its own
+    /// ([`Engine::plan`]), which the `planning` metric times. DuckDB: true
+    /// (its optimiser). Nemo, which runs kermit's variable order and builds
+    /// its plan inside `build`: false.
+    pub plans: bool,
     /// Whether an all-constant atom's row count multiplies the results (bag)
     /// or is clamped to 1 (set), as `Relation::KEEPS_DUPLICATES` says for
     /// kermit's structures. DuckDB: true. Nemo: false.
@@ -138,10 +145,17 @@ impl Capabilities {
 /// two timed joins. A single `Settings` value (a thread count, say) selects the
 /// engine's configuration.
 ///
+/// The engine's own planning is in none of those: as kermit's `prepare` is
+/// untimed, an engine that plans ([`Capabilities::plans`]) does so in `load`,
+/// and `plan` plans the query again as the timed body of the `planning` metric.
+/// `build`, `stream` and `end_to_end` then compare with a kermit cell's, and
+/// each side's `planning` is its own figure.
+///
 /// Every method is fallible, but a timed body cannot return an error. So the
-/// binary runs one fallible preflight per query (`load`, `build`, then one
-/// count), untimed, and the timed bodies then `expect`: an error that first
-/// appears after a clean preflight is a broken invariant.
+/// binary runs one fallible preflight per query (`load`, `plan` for an engine
+/// that plans, `build`, then one count), untimed, and the timed bodies then
+/// `expect`: an error that first appears after a clean preflight is a broken
+/// invariant.
 pub trait Engine {
     /// What the runner may ask of this engine. A real engine's are its
     /// [`EngineKind`]'s (`EngineKind::Duckdb.capabilities()`), so that the
@@ -152,8 +166,15 @@ pub trait Engine {
     /// The engine's configuration. DuckDB: its thread count (default 1), its
     /// memory limit (default 8 GB) and where it spills. Nemo: `()`.
     type Settings: Default + Clone + fmt::Debug;
-    /// The query's relations inside the engine: what `load` leaves, untimed.
+    /// The query's relations inside the engine, and its plan for an engine
+    /// that plans: what `load` leaves, untimed.
     type Loaded;
+    /// What one timed [`plan`](Engine::plan) leaves (DuckDB: a prepared
+    /// statement), returned so that freeing it is not timed. `()` for an
+    /// engine that does not plan.
+    type Planned<'l>
+    where
+        Self: 'l;
     /// What one timed `build` leaves. It may borrow the
     /// [`Loaded`](Engine::Loaded) state it was built from.
     type Built<'l>
@@ -181,17 +202,31 @@ pub trait Engine {
     ///
     /// The [`Unsupported`] reason, when it cannot.
     fn supports(prepared: &Prepared) -> Result<(), Unsupported>;
-    /// Puts the relations `prepared` reads inside the engine. Untimed.
+    /// Puts the relations `prepared` reads inside the engine, and plans the
+    /// query if the engine plans. Untimed.
     ///
     /// # Errors
     ///
-    /// The engine's failure to set up or to load a relation.
+    /// The engine's failure to set up, to load a relation or to plan.
     fn load(
         settings: &Self::Settings, catalog: &Catalog, prepared: &Prepared,
     ) -> Result<Self::Loaded, EngineError>;
-    /// The timed build: one filtered copy per `IndexSpec`, and whatever the
-    /// engine builds from it. It reads the rows from what `load` left (DuckDB
-    /// its base tables, Nemo its handles on the catalog's tuples).
+    /// The engine's own planning of the query, afresh, from the statement
+    /// `load` wrote: the `planning` metric. Only called when
+    /// [`Capabilities::plans`] is true. Nothing reads the result; `build` uses
+    /// the plan `load` made.
+    ///
+    /// # Errors
+    ///
+    /// The engine's failure to plan, or that it does not plan.
+    fn plan<'l>(loaded: &'l Self::Loaded) -> Result<Self::Planned<'l>, EngineError>
+    where
+        Self: 'l;
+    /// The timed build: whatever the engine must construct before its join can
+    /// run. Nemo makes one filtered copy per `IndexSpec` and builds its tries
+    /// from them. DuckDB keeps no index and copies nothing, so its build only
+    /// takes the statement `load` prepared. It reads from what `load` left
+    /// (DuckDB its base tables, Nemo its handles on the catalog's tuples).
     ///
     /// # Errors
     ///
@@ -326,6 +361,7 @@ mod tests {
     impl Engine for RelationNames {
         type Built<'l> = &'l [String];
         type Loaded = Vec<String>;
+        type Planned<'l> = usize;
         type Settings = ();
 
         const CAPABILITIES: Capabilities = Capabilities {
@@ -333,6 +369,7 @@ mod tests {
             threaded: false,
             memory_limited: false,
             streams: true,
+            plans: true,
             keeps_duplicates: false,
             materialize_mutates: false,
             has_space: false,
@@ -352,6 +389,13 @@ mod tests {
                 .into_iter()
                 .map(str::to_string)
                 .collect())
+        }
+
+        fn plan<'l>(loaded: &'l Vec<String>) -> Result<usize, EngineError>
+        where
+            Self: 'l,
+        {
+            Ok(loaded.len())
         }
 
         fn build<'l>(
@@ -386,6 +430,7 @@ mod tests {
         let loaded = RelationNames::load(&(), &catalog, &prepared).expect("loads");
         let built = RelationNames::build(&loaded, &prepared).expect("builds");
         assert_eq!(RelationNames::version(&loaded), "2 relations");
+        assert_eq!(RelationNames::plan(&loaded).expect("plans"), 2);
         assert_eq!(RelationNames::stream(&built).expect("streams"), 2);
         assert_eq!(RelationNames::rows(&built).expect("has rows"), vec![vec![
             2
@@ -418,6 +463,14 @@ mod tests {
             let value = kind.to_possible_value().expect("no engine is hidden");
             assert_eq!(value.get_name(), kind.capabilities().name);
         }
+    }
+
+    /// DuckDB has an optimiser of its own, so its planning is a figure of its
+    /// own; Nemo runs the order kermit planned.
+    #[test]
+    fn only_duckdb_plans_on_its_own() {
+        assert!(EngineKind::Duckdb.capabilities().plans);
+        assert!(!EngineKind::Nemo.capabilities().plans);
     }
 
     #[test]

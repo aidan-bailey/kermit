@@ -73,16 +73,16 @@ before it is measured.
 ## What you can measure
 
 `bench ds` and `bench run` accept `--metrics`, defaulting to `build`,
-`iteration`, and `space` (the opt-in `end-to-end` and `materialize` phases
-are *not* in the default set, and `bench ds` rejects `materialize`, since it
-has no join). They fall into two families. (`bench join` accepts the same
+`iteration`, and `space` (the opt-in `end-to-end`, `materialize` and
+`planning` phases are *not* in the default set, and `bench ds` rejects
+`materialize` and `planning`, since it has no query). They fall into two families. (`bench join` accepts the same
 `--metrics` as `bench run`; it is the ad-hoc form of the same measurement.)
 
 Per query and cell, every runner measures in one order: one untimed
 *describe* build (read for the `index` lines, `space`, verification and a
 probe's single runs), `iteration` on that same build, then, with it
-dropped, `build` and `end_to_end`. So no other index set is alive while a
-build is timed. Lazy HashTrie cells follow the same order, but their
+dropped, `build`, `end_to_end` and `planning`. So no other index set is
+alive while a build is timed. Lazy HashTrie cells follow the same order, but their
 `iteration` builds a fresh set per sample (#92). Every report row carries an
 `estimator`: `criterion` for a Criterion estimate, `exact` for `space`, and
 `single` for a probe's one-run times.
@@ -98,6 +98,7 @@ Time is split into phases because they stress different things and a single
 | **Iteration** | `iteration` | Running the join itself (`open`/`up`/`seek`/`next` traversal). In `bench run` / `bench join`, each result tuple is passed to a counting `black_box` sink and dropped: no result rows are allocated, and memory does not grow with the result. `bench ds` scans its relation the same way: tuples are counted through the sink, never collected. | The worst-case-optimal join's actual cost; the headline number for query performance |
 | **End-to-end** | `end-to-end` | One database build **plus K query executions** in a single timed body (`T = build + K × query`, K from `--queries-per-build`, default 1); each execution counts its rows the same way as Iteration | Amortisation/crossover questions: which structure wins depends on how many queries run per build |
 | **Materialize** | `materialize` | Opt-in. The join collecting every full assignment of the executed query into one flat batch, sorting it (`Tuples::sort`) and counting adjacent-distinct rows; Nemo stores its result trie and counts that. A cell whose `materialize` changes its built state (a lazy HashTrie, Nemo) runs every sample on a fresh build | Comparing against engines that store their results; it is not a replacement for Iteration, which stays streaming |
+| **Planning** | `planning` | Opt-in. The query from its text to its plan, with nothing built: parsing, validation, the selection rewrite, the statistics the optimiser asks for, the variable order (and the hash-index cell's join order) and the index plan. No other phase holds it: every cell plans once, untimed, before its build. DuckDB times its own planning of the join's statement; Nemo has no planning step of its own and skips it | A query-in, answer-out time is `end_to_end + planning`, on kermit and on DuckDB alike; on a query that runs in under a millisecond planning can be the larger part |
 
 Reports with `schema_version` below 3 are not comparable with later ones.
 Before v3, `bench run` / `bench join` timed a join that also collected every
@@ -442,8 +443,8 @@ phase is the same work as kermit's:
 
 | Engine | Compare with kermit on | Why | Not offered |
 | --- | --- | --- | --- |
-| DuckDB (`duckdb-t{N}`) | `end_to_end` | its hash tables are built inside its `iteration`, while kermit's index work is in `build`, so only the sum is the same work | `space` (it keeps no index) |
-| Nemo (`nemo`) | `build`, `materialize`, `space` | it builds sorted tries as `ColumnTrie` does and stores its result | `iteration`, `end_to_end` (its streaming join is private upstream); stderr says so |
+| DuckDB (`duckdb-t{N}`) | `end_to_end`; `end_to_end + planning` for a query-in, answer-out time | its hash tables are built inside its `iteration`, while kermit's index work is in `build`, so only the sum is the same work. Neither side's `end_to_end` holds planning: kermit plans in its untimed `prepare` and DuckDB in its untimed load, and each side's `planning` times that work on its own | `space` (it keeps no index) |
+| Nemo (`nemo`) | `build`, `materialize`, `space` | it builds sorted tries as `ColumnTrie` does and stores its result | `iteration`, `end_to_end` (its streaming join is private upstream), `planning` (it runs kermit's variable order); stderr says so |
 
 `kl.engines()` draws exactly these pairs and no others, and per pair only the kermit rows of the
 (benchmark, query) the pair's engine ran. It raises `InsufficientAxesError` when one cell and query

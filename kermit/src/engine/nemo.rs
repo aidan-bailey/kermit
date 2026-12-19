@@ -21,6 +21,9 @@
 //!   after loading. It leaves out the dictionary entries that keys above
 //!   `i64::MAX` take: Nemo stores those through its dictionary, and
 //!   `table_size_bytes` counts the tries only.
+//! - **No `plan`**: Nemo joins in kermit's variable order, and `build` writes
+//!   its execution plan from that order, so it has no planning step of its own
+//!   and the `planning` metric is not offered (`plans` is false).
 //! - **No `stream`**: upstream's streaming join (`evaluate_operation` with
 //!   `RowScan`) is private, and the public `execute_plan` stores its result, so
 //!   `iteration` and `end_to_end` are not offered.
@@ -136,6 +139,11 @@ impl Engine for Nemo {
     where
         Self: 'l;
     type Loaded = NemoLoaded;
+    /// Nemo does not plan on its own (`plans` is false).
+    type Planned<'l>
+        = ()
+    where
+        Self: 'l;
     type Settings = ();
 
     const CAPABILITIES: Capabilities = EngineKind::Nemo.capabilities();
@@ -167,6 +175,18 @@ impl Engine for Nemo {
         Ok(NemoLoaded {
             relations,
         })
+    }
+
+    /// Nemo has no planning step of its own: it runs kermit's variable order,
+    /// and `build` writes its execution plan from it. So `plans` is false and
+    /// the runner never calls this.
+    fn plan<'l>(_loaded: &'l NemoLoaded) -> Result<(), EngineError>
+    where
+        Self: 'l,
+    {
+        Err(error(
+            "Nemo runs kermit's variable order and has no planning step of its own",
+        ))
     }
 
     /// The timed build: a fresh database, one table per spec loaded through a

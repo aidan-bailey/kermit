@@ -60,6 +60,15 @@ or an external engine's name), and whose engine rows omit
 meaning, so it is not in :data:`MEANING_CHANGES`, and v7 and v8 reports load
 together."""
 
+DUCKDB_INLINE_SCHEMA = 9
+"""First schema version whose DuckDB rows read the loaded relations through
+inlined subqueries: DuckDB's ``build`` copies no index's rows and prepares no
+statement (up to v8 it was one ``CREATE TEMP TABLE`` per index and DuckDB's
+planning), its ``iteration`` applies each index's filter itself, and its
+``end_to_end`` is their sum. No metric of a kermit or Nemo row changes, so the
+change is in :data:`SCOPED_MEANING_CHANGES`, not :data:`MEANING_CHANGES`. v9
+also adds the opt-in ``planning`` phase, on kermit's cells and DuckDB."""
+
 MEANING_CHANGES: tuple[tuple[int, str, tuple[str, ...]], ...] = (
     (
         STREAMED_JOIN_SCHEMA,
@@ -94,6 +103,21 @@ what changed, and the metrics that keep their meaning across it. Reports on
 either side of one measure different things, so one load may not mix them. A
 load that straddles several of these may compare only the metrics every
 straddled version keeps."""
+
+
+SCOPED_MEANING_CHANGES: tuple[tuple[int, str, str, str], ...] = (
+    (
+        DUCKDB_INLINE_SCHEMA,
+        "system",
+        "duckdb",
+        "DuckDB's build, iteration and end_to_end read the loaded relations directly: "
+        "build copies no index's rows and prepares no statement",
+    ),
+)
+"""Every schema version from which the metrics of some rows only changed
+meaning: the version, the axis and value that select those rows, and what
+changed. One load may not hold such rows from both sides of the version; every
+other row loads across it as before."""
 
 
 @dataclass(frozen=True)
@@ -194,6 +218,7 @@ def _refuse_mixed_schema(reports: Sequence[BenchReport]) -> None:
         and any(r.schema_version >= boundary for r in reports)
     ]
     if not straddled:
+        _refuse_mixed_scoped_schema(reports)
         return
     boundary, change, _ = straddled[0]
     older = next(r for r in reports if r.schema_version < boundary)
@@ -216,13 +241,33 @@ def _refuse_mixed_schema(reports: Sequence[BenchReport]) -> None:
     raise SchemaError(message)
 
 
+def _refuse_mixed_scoped_schema(reports: Sequence[BenchReport]) -> None:
+    """Refuse rows whose metrics changed meaning at a version, when the load holds such rows
+    from both sides of it (:data:`SCOPED_MEANING_CHANGES`)."""
+    for boundary, axis, value, change in SCOPED_MEANING_CHANGES:
+        scoped = [r for r in reports if r.axis(axis) == value]
+        older = next((r for r in scoped if r.schema_version < boundary), None)
+        newer = next((r for r in scoped if r.schema_version >= boundary), None)
+        if older is None or newer is None:
+            continue
+        raise SchemaError(
+            f"refusing to mix schema_version {older.schema_version} ({older.source_path}) "
+            f"with schema_version {newer.schema_version} ({newer.source_path}): both hold "
+            f"rows with {axis} = {value!r}, and from v{boundary} {change}, so those rows are "
+            "not comparable with earlier ones. Load each side separately, or (Python API) "
+            f"pass allow_mixed_schema=True and compare only the rows of another {axis}."
+        )
+
+
 def load_reports(
     paths: Iterable[Path], *, allow_mixed_schema: bool = False
 ) -> list[BenchReport]:
     """Load all reports from one or more JSON files; flattens the array shape.
 
     Raises :class:`SchemaError` when the reports straddle a version in
-    :data:`MEANING_CHANGES`, unless ``allow_mixed_schema`` is true.
+    :data:`MEANING_CHANGES`, or hold rows from both sides of a version in
+    :data:`SCOPED_MEANING_CHANGES` whose metrics changed there, unless
+    ``allow_mixed_schema`` is true.
     """
     out: list[BenchReport] = []
     for path in paths:
@@ -239,15 +284,17 @@ def load_reports(
 
 # `materialize` is v8's opt-in metric: join, collect every full assignment, sort and count the
 # distinct rows (kermit, DuckDB) or store the result trie (Nemo). It is a time phase like the rest.
+# `planning` is v9's: the query planned again from its text, with no build and no join (kermit's
+# cells: parse and `plan_query`; DuckDB: its statement prepared afresh).
 TIME_PHASES: tuple[str, ...] = (
-    "build", "insertion", "copies", "iteration", "end_to_end", "materialize",
+    "build", "insertion", "copies", "iteration", "end_to_end", "materialize", "planning",
 )
 
 
 def phase_of(function_id: str) -> str | None:
     """Return the time phase (``"build"`` / ``"insertion"`` / ``"copies"`` /
-    ``"iteration"`` / ``"end_to_end"`` / ``"materialize"``) if ``function_id``
-    encodes one.
+    ``"iteration"`` / ``"end_to_end"`` / ``"materialize"`` / ``"planning"``) if
+    ``function_id`` encodes one.
 
     ``build`` is the v5 phase: a query's indexes, built from the flat
     catalog. ``insertion`` and ``copies`` are what v4 and earlier reports

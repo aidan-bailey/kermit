@@ -6,22 +6,22 @@
 //! holds no constant, placeholder or repeated variable. Those became filters on
 //! the specs.
 //!
-//! The query becomes two kinds of statement:
-//! - [`create_spec_table`], one per spec: a temporary table
-//!   `idx_{index}_{build}` of the spec's filtered, projected rows, its columns
-//!   named `c0…` in output order. The base relations are tables
-//!   `rel_{relation}` with columns `c0…`, which the engine loads before it
-//!   builds.
-//! - [`join_select`], one per query: the join over the spec tables. Atom `i`
-//!   becomes the alias `a{i}` and its `j`-th variable the column `c{j}` of it.
-//!   Every variable is selected once, at its first binding, in the executed
-//!   query's canonical order (`canonical_names(prepared.query())`, the order
-//!   kermit's executors emit); every later binding is an equality with the
-//!   first; an atom that shares no variable with the atoms before it joins by
-//!   `CROSS JOIN`.
+//! The query becomes one statement, [`join_select`], the join over the specs.
+//! Each spec is a subquery over its base relation ([`spec_select`]): the spec's
+//! filtered, projected rows, its columns named `c0…` in output order. The base
+//! relations are tables `rel_{relation}` with columns `c0…`, which the engine
+//! loads before it joins. Atom `i` reads its spec's subquery under the alias
+//! `a{i}`, and its `j`-th variable is the column `c{j}` of it. Every variable
+//! is selected once, at its first binding, in the executed query's canonical
+//! order (`canonical_names(prepared.query())`, the order kermit's executors
+//! emit); every later binding is an equality with the first; an atom that
+//! shares no variable with the atoms before it joins by `CROSS JOIN`.
 //!
-//! The build suffix keeps the tables of one build apart from another's, so the
-//! describe step's set and a timed build can coexist in one database.
+//! A spec is inlined and never copied into a table of its own: an engine that
+//! needs no index reads the relation it loaded, and its optimiser sees the
+//! filter beside the join. A spec that several atoms read is written once per
+//! atom.
+//!
 //! Identifiers are double-quoted. DuckDB (like SQL generally) compares even
 //! quoted identifiers without regard to case, so two relations whose names
 //! differ only in case would share a table: the load then fails with the
@@ -45,24 +45,19 @@ pub fn relation_table_name(relation: &str) -> String { format!("rel_{relation}")
 /// The quoted base table that holds `relation`.
 pub fn relation_table(relation: &str) -> String { quote_identifier(&relation_table_name(relation)) }
 
-/// The quoted table of spec `index` in build `build`: `idx_{index}_{build}`.
-pub fn spec_table(index: usize, build: u64) -> String {
-    quote_identifier(&format!("idx_{index}_{build}"))
-}
-
 /// The quoted name of positional column `index`: `c{index}`. The base tables,
-/// the spec tables and the join all name their columns this way.
+/// the spec subqueries and the join all name their columns this way.
 pub fn column(index: usize) -> String { quote_identifier(&format!("c{index}")) }
 
-/// `CREATE TEMP TABLE` for spec number `index` of build `build`: the spec's
-/// columns, renamed to `c0…` in output order, of the rows of its relation that
-/// its filter admits. Constants become `c{c} = {value}` and equalities `c{a} =
-/// c{b}`, joined by `AND`; an empty filter has no `WHERE`. Every source column
-/// is qualified by its table.
+/// The rows of `spec` as one `SELECT` over its base relation: the spec's
+/// columns, renamed to `c0…` in output order, of the rows its filter admits.
+/// Constants become `c{c} = {value}` and equalities `c{a} = c{b}`, joined by
+/// `AND`; an empty filter has no `WHERE`. Every source column is qualified by
+/// its table.
 ///
 /// `spec.levels` is ignored: engines prepare under `TrieLevels::All`, where it
 /// equals the number of columns.
-pub fn create_spec_table(spec: &IndexSpec, index: usize, build: u64) -> String {
+pub fn spec_select(spec: &IndexSpec) -> String {
     // A source column is qualified by its table, since an output name can equal
     // another source column's name (`"c1" AS "c0"`): the reference then never
     // depends on an engine's alias rules.
@@ -90,15 +85,12 @@ pub fn create_spec_table(spec: &IndexSpec, index: usize, build: u64) -> String {
     } else {
         format!(" WHERE {}", conditions.join(" AND "))
     };
-    format!(
-        "CREATE TEMP TABLE {} AS SELECT {} FROM {table}{filter}",
-        spec_table(index, build),
-        columns.join(", "),
-    )
+    format!("SELECT {} FROM {table}{filter}", columns.join(", "))
 }
 
-/// The join of `prepared`'s executed query over the spec tables of build
-/// `build`, as one `SELECT` (clauses on separate lines, no trailing semicolon).
+/// The join of `prepared`'s executed query over its specs, each inlined as a
+/// subquery ([`spec_select`]), as one `SELECT` (clauses on separate lines, no
+/// trailing semicolon).
 ///
 /// Every variable of the executed query is selected once, in its canonical
 /// order (`canonical_names(prepared.query())`), as
@@ -112,7 +104,7 @@ pub fn create_spec_table(spec: &IndexSpec, index: usize, build: u64) -> String {
 /// If the executed query has no atom (a query of checks alone never reaches an
 /// engine), or an atom holds anything but distinct variables (`prepare`
 /// guarantees it does not).
-pub fn join_select(prepared: &Prepared, build: u64) -> String {
+pub fn join_select(prepared: &Prepared) -> String {
     let query = prepared.query();
     assert!(
         !query.body.is_empty(),
@@ -123,8 +115,9 @@ pub fn join_select(prepared: &Prepared, build: u64) -> String {
     let mut first: HashMap<&str, (usize, usize)> = HashMap::new();
     let mut clauses: Vec<String> = Vec::with_capacity(query.body.len());
     let atom_indexes = prepared.executed().atom_indexes();
+    let specs = prepared.indexes();
     for (alias, atom) in query.body.iter().enumerate() {
-        let table = spec_table(atom_indexes[alias], build);
+        let table = format!("({})", spec_select(&specs[atom_indexes[alias]]));
         let mut conditions: Vec<String> = Vec::new();
         for (position, term) in atom.terms.iter().enumerate() {
             let Term::Var(name) = term else {
@@ -211,12 +204,11 @@ mod tests {
     fn tables_and_columns_have_fixed_names() {
         assert_eq!(relation_table_name("edge"), "rel_edge");
         assert_eq!(relation_table("edge"), r#""rel_edge""#);
-        assert_eq!(spec_table(3, 12), r#""idx_3_12""#);
         assert_eq!(column(2), r#""c2""#);
     }
 
     #[test]
-    fn an_unfiltered_spec_copies_its_columns_under_positional_names() {
+    fn an_unfiltered_spec_selects_its_columns_under_positional_names() {
         let spec = IndexSpec {
             relation: "e".to_string(),
             filter: Filter::none(),
@@ -224,8 +216,8 @@ mod tests {
             levels: 2,
         };
         assert_eq!(
-            create_spec_table(&spec, 0, 9),
-            r#"CREATE TEMP TABLE "idx_0_9" AS SELECT "rel_e"."c0" AS "c0", "rel_e"."c1" AS "c1" FROM "rel_e""#
+            spec_select(&spec),
+            r#"SELECT "rel_e"."c0" AS "c0", "rel_e"."c1" AS "c1" FROM "rel_e""#
         );
     }
 
@@ -238,8 +230,8 @@ mod tests {
         let prepared = prepared(&catalog, "Q(X, Y) :- r(Y, X, c42).");
         assert_eq!(prepared.query().to_string(), "Q(X, Y) :- #0(X, Y).");
         assert_eq!(
-            create_spec_table(&prepared.indexes()[0], 0, 5),
-            r#"CREATE TEMP TABLE "idx_0_5" AS SELECT "rel_r"."c1" AS "c0", "rel_r"."c0" AS "c1" FROM "rel_r" WHERE "rel_r"."c2" = 42"#
+            spec_select(&prepared.indexes()[0]),
+            r#"SELECT "rel_r"."c1" AS "c0", "rel_r"."c0" AS "c1" FROM "rel_r" WHERE "rel_r"."c2" = 42"#
         );
     }
 
@@ -249,14 +241,14 @@ mod tests {
         let diagonal = prepared(&catalog, "Q(X) :- r(X, X).");
         assert_eq!(diagonal.query().to_string(), "Q(X) :- #0(X).");
         assert_eq!(
-            create_spec_table(&diagonal.indexes()[0], 0, 1),
-            r#"CREATE TEMP TABLE "idx_0_1" AS SELECT "rel_r"."c0" AS "c0" FROM "rel_r" WHERE "rel_r"."c0" = "rel_r"."c1""#
+            spec_select(&diagonal.indexes()[0]),
+            r#"SELECT "rel_r"."c0" AS "c0" FROM "rel_r" WHERE "rel_r"."c0" = "rel_r"."c1""#
         );
         let both = prepared(&catalog, "Q(X) :- t(X, c5, X).");
         assert_eq!(both.query().to_string(), "Q(X) :- #0(X).");
         assert_eq!(
-            create_spec_table(&both.indexes()[0], 0, 1),
-            r#"CREATE TEMP TABLE "idx_0_1" AS SELECT "rel_t"."c0" AS "c0" FROM "rel_t" WHERE "rel_t"."c1" = 5 AND "rel_t"."c0" = "rel_t"."c2""#
+            spec_select(&both.indexes()[0]),
+            r#"SELECT "rel_t"."c0" AS "c0" FROM "rel_t" WHERE "rel_t"."c1" = 5 AND "rel_t"."c0" = "rel_t"."c2""#
         );
     }
 
@@ -269,13 +261,14 @@ mod tests {
             levels: 2,
         };
         assert_eq!(
-            create_spec_table(&spec, 4, 1),
-            r#"CREATE TEMP TABLE "idx_4_1" AS SELECT "rel_t"."c2" AS "c0", "rel_t"."c0" AS "c1" FROM "rel_t" WHERE "rel_t"."c1" = 5 AND "rel_t"."c3" = 7 AND "rel_t"."c0" = "rel_t"."c2""#
+            spec_select(&spec),
+            r#"SELECT "rel_t"."c2" AS "c0", "rel_t"."c0" AS "c1" FROM "rel_t" WHERE "rel_t"."c1" = 5 AND "rel_t"."c3" = 7 AND "rel_t"."c0" = "rel_t"."c2""#
         );
     }
 
-    /// All three atoms read one merged spec, through three aliases. Each later
-    /// binding of a variable is an equality with its first.
+    /// All three atoms read one merged spec, whose subquery is written once
+    /// per atom. Each later binding of a variable is an equality with its
+    /// first.
     #[test]
     fn a_self_join_reads_one_merged_spec_through_several_aliases() {
         let catalog = catalog(&[("e", 2)]);
@@ -285,13 +278,14 @@ mod tests {
             "Q(X, Y, Z) :- #0(X, Y), #0(Y, Z), #0(X, Z)."
         );
         assert_eq!(prepared.indexes().len(), 1);
+        let e = r#"(SELECT "rel_e"."c0" AS "c0", "rel_e"."c1" AS "c1" FROM "rel_e")"#;
         assert_eq!(
-            join_select(&prepared, 7),
+            join_select(&prepared),
             [
-                r#"SELECT a0."c0" AS "X", a0."c1" AS "Y", a1."c1" AS "Z""#,
-                r#"FROM "idx_0_7" AS a0"#,
-                r#"JOIN "idx_0_7" AS a1 ON a1."c0" = a0."c1""#,
-                r#"JOIN "idx_0_7" AS a2 ON a2."c0" = a0."c0" AND a2."c1" = a1."c1""#,
+                r#"SELECT a0."c0" AS "X", a0."c1" AS "Y", a1."c1" AS "Z""#.to_string(),
+                format!("FROM {e} AS a0"),
+                format!(r#"JOIN {e} AS a1 ON a1."c0" = a0."c1""#),
+                format!(r#"JOIN {e} AS a2 ON a2."c0" = a0."c0" AND a2."c1" = a1."c1""#),
             ]
             .join("\n")
         );
@@ -303,11 +297,11 @@ mod tests {
         let prepared = prepared(&catalog, "Q(X, Y) :- r(X), s(Y).");
         assert_eq!(prepared.query().to_string(), "Q(X, Y) :- #0(X), #1(Y).");
         assert_eq!(
-            join_select(&prepared, 3),
+            join_select(&prepared),
             [
                 r#"SELECT a0."c0" AS "X", a1."c0" AS "Y""#,
-                r#"FROM "idx_0_3" AS a0"#,
-                r#"CROSS JOIN "idx_1_3" AS a1"#,
+                r#"FROM (SELECT "rel_r"."c0" AS "c0" FROM "rel_r") AS a0"#,
+                r#"CROSS JOIN (SELECT "rel_s"."c0" AS "c0" FROM "rel_s") AS a1"#,
             ]
             .join("\n")
         );
@@ -324,12 +318,12 @@ mod tests {
             "Q(X, Y) :- #0(X), #1(Y), #2(X, Y)."
         );
         assert_eq!(
-            join_select(&prepared, 4),
+            join_select(&prepared),
             [
                 r#"SELECT a0."c0" AS "X", a1."c0" AS "Y""#,
-                r#"FROM "idx_0_4" AS a0"#,
-                r#"CROSS JOIN "idx_1_4" AS a1"#,
-                r#"JOIN "idx_2_4" AS a2 ON a2."c0" = a0."c0" AND a2."c1" = a1."c0""#,
+                r#"FROM (SELECT "rel_r"."c0" AS "c0" FROM "rel_r") AS a0"#,
+                r#"CROSS JOIN (SELECT "rel_s"."c0" AS "c0" FROM "rel_s") AS a1"#,
+                r#"JOIN (SELECT "rel_t"."c0" AS "c0", "rel_t"."c1" AS "c1" FROM "rel_t") AS a2 ON a2."c0" = a0."c0" AND a2."c1" = a1."c0""#,
             ]
             .join("\n")
         );
@@ -339,48 +333,38 @@ mod tests {
     /// and the first index reads its columns reversed. The select list still
     /// follows the canonical order of the executed query
     /// (`canonical_names(prepared.query())`): the head's `X`, then the
-    /// body-only `Y`. The constant is a filter on the second spec.
+    /// body-only `Y`. The constant is a filter inside the second spec's
+    /// subquery, beside the join.
     #[test]
     fn a_body_only_variable_is_selected_after_the_head_in_canonical_order() {
         let catalog = catalog(&[("r", 2), ("s", 2)]);
         let prepared = prepared(&catalog, "Q(X) :- r(X, Y), s(Y, c5).");
         assert_eq!(prepared.query().to_string(), "Q(X) :- #0(Y, X), #1(Y).");
         assert_eq!(
-            create_spec_table(&prepared.indexes()[0], 0, 2),
-            r#"CREATE TEMP TABLE "idx_0_2" AS SELECT "rel_r"."c1" AS "c0", "rel_r"."c0" AS "c1" FROM "rel_r""#
-        );
-        assert_eq!(
-            create_spec_table(&prepared.indexes()[1], 1, 2),
-            r#"CREATE TEMP TABLE "idx_1_2" AS SELECT "rel_s"."c0" AS "c0" FROM "rel_s" WHERE "rel_s"."c1" = 5"#
-        );
-        assert_eq!(
-            join_select(&prepared, 2),
+            join_select(&prepared),
             [
                 r#"SELECT a0."c1" AS "X", a0."c0" AS "Y""#,
-                r#"FROM "idx_0_2" AS a0"#,
-                r#"JOIN "idx_1_2" AS a1 ON a1."c0" = a0."c0""#,
+                r#"FROM (SELECT "rel_r"."c1" AS "c0", "rel_r"."c0" AS "c1" FROM "rel_r") AS a0"#,
+                r#"JOIN (SELECT "rel_s"."c0" AS "c0" FROM "rel_s" WHERE "rel_s"."c1" = 5) AS a1 ON a1."c0" = a0."c0""#,
             ]
             .join("\n")
         );
     }
 
-    /// The join must read exactly the tables the specs create, under the same
-    /// build suffix.
+    /// The join reads each atom's spec, and names no table but the base
+    /// relations: nothing is copied for it to read.
     #[test]
-    fn the_join_reads_the_tables_the_specs_create() {
+    fn the_join_reads_every_spec_inline_and_no_other_table() {
         let catalog = catalog(&[("r", 2), ("s", 2)]);
         let prepared = prepared(&catalog, "Q(X) :- r(X, Y), s(Y, c5).");
-        let join = join_select(&prepared, 11);
+        let join = join_select(&prepared);
         assert_eq!(prepared.indexes().len(), 2);
-        for (index, spec) in prepared.indexes().iter().enumerate() {
-            let table = spec_table(index, 11);
-            assert!(join.contains(&table), "{join} does not read {table}");
-            assert!(
-                create_spec_table(spec, index, 11)
-                    .starts_with(&format!("CREATE TEMP TABLE {table} AS ")),
-                "spec {index} creates another table than {table}"
-            );
+        for spec in prepared.indexes() {
+            let subquery = format!("({})", spec_select(spec));
+            assert!(join.contains(&subquery), "{join} does not read {subquery}");
         }
+        assert!(!join.contains("idx_"), "{join} names a spec table");
+        assert!(!join.to_uppercase().contains("CREATE"), "{join} creates");
     }
 
     #[test]
@@ -392,6 +376,6 @@ mod tests {
         let planner = Planner::new(Box::new(LexicographicOptimiser));
         let prepared =
             prepare(&catalog, &query, &planner, TrieLevels::All).expect("a query of checks");
-        join_select(&prepared, 0);
+        join_select(&prepared);
     }
 }

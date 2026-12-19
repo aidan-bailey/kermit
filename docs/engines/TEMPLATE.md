@@ -13,15 +13,16 @@ variable of the executed query), from the same `Prepared` the structure cells ru
 
 | Phase | What the engine does | Timed | Notes |
 |---|---|---|---|
-| `load` | … | no | … |
-| `build` | … | yes | what is copied, and how many times (kermit's cells copy once) |
+| `load` | … | no | …; an engine that plans on its own plans here, untimed, as kermit's `prepare` is |
+| `planning` | … or "not offered" | yes, opt-in | the engine's own planning, afresh; offered only if `plans` |
+| `build` | … | yes | what is copied, and how many times (kermit's cells copy once); never the engine's planning |
 | `iteration` | … or "not offered" | yes | … |
 | `materialize` | … | yes | … |
 | `space` | … or "not reported" | exact | … |
 
 State the engine's capabilities (its `EngineKind` variant's `capabilities()`, which its
 `Engine::CAPABILITIES` is): `name` (the `system` axis, the `--engine` value and the feature's
-suffix), `threaded`, `streams`, `keeps_duplicates`, `materialize_mutates`, `has_space`.
+suffix), `threaded`, `streams`, `plans`, `keeps_duplicates`, `materialize_mutates`, `has_space`.
 
 ## Translation
 
@@ -34,6 +35,7 @@ the engine's input: one statement or plan, with a worked example for the triangl
 Where the engine's work sits differently from kermit's, so that a reader knows which pairs compare
 like with like and which do not (see `BENCHMARKING.md`, "Comparing against external engines"):
 - which phase holds the engine's index work;
+- where the engine plans, and that no timed phase but `planning` holds it;
 - set or bag semantics, and what that does to counts on inputs with duplicate rows;
 - who chooses the join order;
 - threads, memory limits, where the engine spills (on disk, never the system's temporary
@@ -68,5 +70,5 @@ times.
 - Sibling pages in `docs/engines/`.
 - The design:
   [`docs/specs/2026-11-02-external-engines-design.md`](../specs/2026-11-02-external-engines-design.md).
-- The report schema's v8 axes:
+- The report schema's v8 axes and v9's `planning`:
   [`docs/specs/bench-report-schema.md`](../specs/bench-report-schema.md).

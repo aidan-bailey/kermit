@@ -14,13 +14,14 @@ git revision, with no fork, on the same `Prepared` query the structure cells run
 |---|---|---|---|
 | `load` | Shared `Arc` handles on the catalog's tuples of each relation the query reads | no | Once per query: the preflight's load is the one the describe step and every timed sample build from |
 | `build` | A fresh `DatabaseInstance`; per `IndexSpec`, `register_table` and `add_source_external` with a `ViewProvider` that streams the spec's matching rows, output columns only, as integer values; then `load_trie_into_memory` per spec, which sorts, deduplicates and builds the trie. The join plan is built here, in kermit's variable order | yes | One copy of the rows, plus Nemo's sort, deduplication and trie: the same kind of work as `ColumnTrie`'s build |
+| `planning` | Not offered | | Nemo runs kermit's variable order and writes its execution plan inside `build`, so it has no planning step of its own (`plans` is false). The note `{label} has no planning step of its own, so it skips planning` is printed |
 | `iteration` | Not offered | | Upstream's streaming join is private; the public `execute_plan` stores its result as a deduplicated trie. The note `{label} does not stream, so it skips iteration and end-to-end` is printed |
 | `materialize` | `execute_plan`, then `count_rows_in_memory` of the stored result | yes, opt-in | Nemo stores the result, so every sample runs on a fresh build in untimed setup (`materialize_mutates`), as a lazy `HashTrie` does; a second `materialize` on one build panics |
 | `space` | The sum of `table_size_bytes` over the spec tables | exact | Read in the describe step, before anything runs |
 
 Capabilities (`EngineKind::Nemo.capabilities()`, which `Nemo::CAPABILITIES` is): `name` is
-`"nemo"`, `threaded` false, `streams` false, `keeps_duplicates` false, `materialize_mutates` true,
-`has_space` true.
+`"nemo"`, `threaded` false, `streams` false, `plans` false, `keeps_duplicates` false,
+`materialize_mutates` true, `has_space` true.
 
 ## Translation
 

@@ -19,6 +19,10 @@ pub struct NamedQuery {
     /// The name that becomes the report's `query` axis and the
     /// `{query}` segment of the Criterion group.
     pub name: String,
+    /// The query's text as the definition or the query file gives it, trimmed:
+    /// what `query` was parsed from, and what the `planning` metric parses
+    /// again.
+    pub text: String,
     /// The parsed query.
     pub query: JoinQuery,
     /// Expected result cardinality, when the definition declares one; read
@@ -115,6 +119,7 @@ impl Workload {
                     .map_err(|e| anyhow::anyhow!("Failed to parse query '{}': {e}", q.query))?;
                 Ok(NamedQuery {
                     name: q.name.clone(),
+                    text: q.query.trim().to_string(),
                     query,
                     expected: q.expected,
                 })
@@ -134,8 +139,9 @@ impl Workload {
     /// The headers settle validation, so a query that cannot run fails in
     /// milliseconds, before any tuple is read, even for a workload whose
     /// relations take minutes to load. A relation no query names is never
-    /// read. Planning happens here, once per query, so no timed region pays
-    /// for it and every cell runs the same plan.
+    /// read. Planning happens here, once per query, so no timed region but
+    /// the `planning` metric's own pays for it and every cell runs the same
+    /// plan.
     ///
     /// # Errors
     ///
@@ -214,6 +220,7 @@ impl Workload {
             relation_paths,
             queries: vec![NamedQuery {
                 name,
+                text: text.trim().to_string(),
                 query,
                 expected: None,
             }],

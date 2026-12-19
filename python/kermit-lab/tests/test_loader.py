@@ -302,10 +302,11 @@ def test_phase_of_recognises_build() -> None:
     assert phase_of("TreeTrie/build") == "build"
     assert phase_of("space") is None
     # Reports before v5 still load: their phases stay recognised.
-    # `materialize` is the opt-in metric of report v8 (external engines).
+    # `materialize` is the opt-in metric of report v8 (external engines), `planning` of v9.
     assert TIME_PHASES == (
-        "build", "insertion", "copies", "iteration", "end_to_end", "materialize",
+        "build", "insertion", "copies", "iteration", "end_to_end", "materialize", "planning",
     )
+    assert phase_of("planning") == "planning"
     assert phase_of("TreeTrie/insertion") == "insertion"
 
 
@@ -354,6 +355,45 @@ def test_iter_values_pairs_each_entry_with_its_report(tmp_path: Path) -> None:
     [(report, entry)] = list(iter_values(reports))
     assert report is reports[0]
     assert entry.value == 8.0
+
+
+def _system_report(path: Path, version: int, system: str) -> Path:
+    path.write_text(json.dumps([{
+        "schema_version": version, "kind": "run", "metadata": [], "axes": {"system": system},
+        "criterion_groups": [], "values": [],
+    }]))
+    return path
+
+
+def test_refuses_duckdb_rows_from_both_sides_of_v9(tmp_path: Path) -> None:
+    old = _system_report(tmp_path / "v8.json", 8, "duckdb")
+    new = _system_report(tmp_path / "v9.json", 9, "duckdb")
+    with pytest.raises(SchemaError, match="refusing to mix schema_version 8"):
+        load_reports([old, new])
+    with pytest.raises(SchemaError, match="system = 'duckdb'"):
+        load_reports([new, old])
+    with pytest.raises(SchemaError, match="copies no index's rows"):
+        load_reports([old, new])
+    reports = load_reports([old, new], allow_mixed_schema=True)
+    assert [r.schema_version for r in reports] == [8, 9]
+
+
+def test_v8_and_v9_load_together_when_duckdb_is_on_one_side_only(tmp_path: Path) -> None:
+    # No kermit or Nemo metric changed at v9: a v8 sweep's kermit and Nemo rows load beside v9's,
+    # and beside DuckDB rows that all come from one side.
+    paths = [
+        _system_report(tmp_path / "k8.json", 8, "kermit"),
+        _system_report(tmp_path / "n8.json", 8, "nemo"),
+        _system_report(tmp_path / "k9.json", 9, "kermit"),
+        _system_report(tmp_path / "n9.json", 9, "nemo"),
+        _system_report(tmp_path / "d9.json", 9, "duckdb"),
+    ]
+    assert [r.schema_version for r in load_reports(paths)] == [8, 8, 9, 9, 9]
+    old_duckdb = [
+        _system_report(tmp_path / "d8.json", 8, "duckdb"),
+        _system_report(tmp_path / "k9b.json", 9, "kermit"),
+    ]
+    assert len(load_reports(old_duckdb)) == 2
 
 
 def test_v5_and_v6_reports_load_together(tmp_path: Path) -> None:
