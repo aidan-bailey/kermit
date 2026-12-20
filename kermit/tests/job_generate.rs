@@ -699,7 +699,10 @@ fn failed_filter_leaves_no_relation_and_no_meta() {
         left.iter().all(|name| name.ends_with(".parquet")),
         "only finished relations may remain, not meta.json, benchmark.yml or a .part: {left:?}"
     );
-    assert!(!left.contains(&"title_t_a.parquet".to_owned()), "{left:?}");
+    assert!(
+        !left.iter().any(|name| name == "title_t_a.parquet"),
+        "{left:?}"
+    );
 }
 
 #[test]

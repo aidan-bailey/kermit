@@ -314,7 +314,9 @@ mod with_both_engines {
         // Every kermit cell plans its query again for `planning`.
         for kermit in by_system(&reports, "kermit") {
             assert!(
-                functions(kermit).contains(&"planning".to_string()),
+                functions(kermit)
+                    .iter()
+                    .any(|function| function == "planning"),
                 "{kermit}"
             );
         }
